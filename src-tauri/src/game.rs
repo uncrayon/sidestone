@@ -1,0 +1,1398 @@
+//! The open game: its record, where the person is in it, what the engine said about each position,
+//! and the coach's thread. Nothing here waits or asks anybody; `session` does, and hands the
+//! answers back by node. A node id is never used twice in one game, so an answer that comes late
+//! finds its own node or none.
+use crate::settings::Settings;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sidestone_ai::Cancel;
+use sidestone_core::board::{Point, Position};
+use sidestone_core::coach::{Review, ReviewMove, Scene, Terms, is_key_move, move_note, review, wants_note};
+use sidestone_core::facts::{Thresholds, move_facts, position_facts};
+use sidestone_core::phase::{PhaseReading, PhaseTracker, Signals};
+use sidestone_core::sgf::{NodeId, Tree, place};
+use sidestone_core::types::{Analysis, Color, Depth, GameInfo, Line, MoveFacts, Note, Phase, Play, PositionFacts, Source, SourceKind, Verdict};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use tokio::task::AbortHandle;
+
+/// Longer than any real game. A file made to be harmful can hold a hundred thousand moves.
+const MAX_MOVES: usize = 1000;
+/// Nodes one after another, those without a move included.
+const MAX_LINE: usize = 5000;
+/// A second, longer look before a move is called a mistake: at this many times the visits. Over 44
+/// moves of two games, 40 visits and 400 differed by more than a point in one of three, and four of
+/// seven mistakes just over the limit were under it with more visits.
+const SECOND_LOOK: u32 = 4;
+/// Losses up to this many times the limit are close enough to need one.
+const CLOSE: f64 = 1.5;
+/// A stone taken this many times over makes a move worth a stop in the replay.
+const KEY_CAPTURE: u32 = 3;
+/// In a record, how far back a note may still appear when the engine is slower than the reader.
+const NOTE_BACK: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GameKind { Play, Record }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveItem {
+    pub node: NodeId,
+    pub number: u32,
+    pub color: Color,
+    pub point: String,
+    pub verdict: Option<Verdict>,
+    pub loss: Option<f64>,
+    pub score_after: Option<f64>,
+    pub key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerStatus { Streaming, Done, Stopped, Failed }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ThreadEntry {
+    Note { id: String, move_number: u32, note: Note, can_take_back: bool },
+    Question { id: String, move_number: u32, text: String },
+    Answer { id: String, move_number: u32, text: String, sources: Vec<Source>, model: String, status: AnswerStatus, error: Option<String>, dropped: u32 },
+}
+
+impl ThreadEntry {
+    pub fn id(&self) -> &str {
+        match self { Self::Note { id, .. } | Self::Question { id, .. } | Self::Answer { id, .. } => id }
+    }
+}
+
+/// A thread entry and the position it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub node: NodeId,
+    /// Judges the move of its node, unlike a notice about the phase or a pass.
+    #[serde(default)]
+    pub about_move: bool,
+    pub body: ThreadEntry,
+}
+
+/// `GameView` in src/lib/types.ts.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameView {
+    pub id: String,
+    pub kind: GameKind,
+    pub saved: bool,
+    pub info: GameInfo,
+    pub you: Option<Color>,
+    pub opponent: Option<String>,
+    pub node: NodeId,
+    pub move_number: u32,
+    pub line_length: u32,
+    pub board: String,
+    pub to_play: Color,
+    pub last_move: Option<String>,
+    pub ko_point: Option<String>,
+    pub captures: Captures,
+    pub line: Vec<MoveItem>,
+    pub variation: bool,
+    pub analysis: Option<Analysis>,
+    pub facts: Option<PositionFacts>,
+    pub thinking: bool,
+    pub ended: bool,
+    pub result: Option<String>,
+    pub thread: Vec<ThreadEntry>,
+    pub revision: u64,
+    /// Why the opponent does not move, when it can't.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Captures { pub black: u32, pub white: u32 }
+
+/// What is kept beside the game file. Node ids are those of the file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Notebook {
+    /// Set for a game against the engine.
+    pub player: Option<Player>,
+    pub ended: bool,
+    /// Where the game itself ends; what follows was tried out later.
+    pub main_end: Option<NodeId>,
+    pub entries: Vec<Entry>,
+    /// The longer looks at positions beside a possible mistake.
+    pub second_looks: Vec<(NodeId, Value)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Player {
+    pub you: Color,
+    /// "10k", "1d" or "max".
+    pub rank: String,
+}
+
+struct Node {
+    position: Arc<Position>,
+    /// Every move up to here follows the rules, so that the engine takes the line as it is.
+    legal: bool,
+    /// A move or the record itself has said whose turn it is.
+    told: bool,
+    quick: Option<Arc<Analysis>>,
+    checked: Option<Arc<Analysis>>,
+    /// The visits `checked` was asked with.
+    visits: u32,
+    /// The second look, with more visits.
+    deep: Option<Arc<Analysis>>,
+    /// The move of this node may be a mistake, and the second look will tell.
+    doubt: bool,
+    /// The engine refused this position.
+    unreadable: bool,
+    signals: Option<Signals>,
+    /// Only once both sides of the move are checked.
+    facts: Option<Arc<MoveFacts>>,
+    visited: bool,
+}
+
+/// A position to ask the engine about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub node: NodeId,
+    pub depth: Depth,
+    pub line: Line,
+    /// Set for a second look.
+    pub visits: Option<u32>,
+}
+
+/// What the engine can do at the moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Able { pub quick: bool, pub checked: bool }
+
+/// Everything needed to write the game down, taken in one moment.
+pub struct SavePlan {
+    pub library_id: Option<String>,
+    pub tree: Option<Tree>,
+    pub notebook: Notebook,
+    pub analyses: Vec<(NodeId, Arc<Analysis>)>,
+    ids: Vec<Option<NodeId>>,
+    tree_version: u64,
+    notes_version: u64,
+}
+
+pub struct Game {
+    /// Different for every game that is opened. Answers for another one are thrown away.
+    pub generation: u64,
+    id: String,
+    pub player: Option<Player>,
+    pub tree: Tree,
+    nodes: HashMap<NodeId, Node>,
+    pub current: NodeId,
+    main_end: NodeId,
+    main: HashSet<NodeId>,
+    pub ended: bool,
+    /// The number of the reply that is being thought about.
+    pub thinking: Option<u64>,
+    pub problem: Option<String>,
+    pub entries: Vec<Entry>,
+    /// Moves whose better move the person has seen.
+    pub shown: HashSet<NodeId>,
+    pub chat: Option<(String, Cancel)>,
+    pub tasks: Tasks,
+    /// What the analysis of the board is working on, so that the background leaves it alone.
+    pub busy: Option<NodeId>,
+    terms: Terms,
+    thresholds: Thresholds,
+    /// The strong network that answered last. Only its answers are compared.
+    network: Option<String>,
+    /// How many visits a check takes now.
+    visits: u32,
+    /// The points are being counted.
+    pub counting: bool,
+    next_id: u64,
+    pub library_id: Option<String>,
+    /// Removed from the library while open: it comes back only when asked for.
+    pub removed: bool,
+    /// The ids the saved file has.
+    on_disk: Vec<Option<NodeId>>,
+    tree_version: u64,
+    saved_tree: u64,
+    notes_version: u64,
+    saved_notes: u64,
+}
+
+/// Work that ends with the game.
+#[derive(Default)]
+pub struct Tasks(Vec<AbortHandle>);
+
+impl Tasks {
+    pub fn add(&mut self, task: AbortHandle) {
+        self.0.retain(|t| !t.is_finished());
+        self.0.push(task);
+    }
+}
+
+impl Drop for Tasks {
+    fn drop(&mut self) {
+        self.0.iter().for_each(AbortHandle::abort);
+    }
+}
+
+impl Game {
+    /// A game against the engine that starts now.
+    pub fn start(generation: u64, tree: Tree, player: Player, settings: &Settings) -> Game {
+        Game::new(generation, format!("new-{generation}"), tree, Some(player), settings)
+    }
+
+    fn new(generation: u64, id: String, tree: Tree, player: Option<Player>, settings: &Settings) -> Game {
+        let mut game = Game {
+            generation, id, player, tree, nodes: HashMap::new(), current: 0, main_end: 0, main: HashSet::new(), ended: false, thinking: None,
+            problem: None, entries: vec![], shown: HashSet::new(), chat: None, tasks: Tasks::default(), busy: None, terms: Terms::new(&settings.level),
+            thresholds: settings.thresholds(), network: None, visits: settings.engine.checked_visits, counting: false, next_id: 0, library_id: None, removed: false, on_disk: vec![], tree_version: 1, saved_tree: 0,
+            notes_version: 0, saved_notes: 0,
+        };
+        let end = *game.tree.main_line().last().unwrap_or(&0);
+        game.set_end(end);
+        game.current = game.line(end)[0];
+        game.ensure(game.current);
+        game
+    }
+
+    /// A game from the library, with what was written about it before.
+    pub fn restore(generation: u64, id: String, tree: Tree, notebook: Notebook, analyses: HashMap<NodeId, Analysis>, settings: &Settings) -> Result<Game, String> {
+        let moves = tree.main_line().iter().filter(|&&n| tree.play(n).is_some()).count();
+        if moves > MAX_MOVES {
+            return Err(format!("This record has {moves} moves. Sidestone opens games of up to {MAX_MOVES}."));
+        }
+        if tree.longest_path() > MAX_LINE {
+            return Err("This record has too many notes and set-up stones between its moves to open.".into());
+        }
+        let mut game = Game::new(generation, id.clone(), tree, notebook.player, settings);
+        game.library_id = Some(id);
+        if let Some(end) = notebook.main_end.filter(|&n| game.attached(n)) {
+            game.set_end(end);
+        }
+        game.ended = notebook.ended;
+        game.entries = notebook.entries.into_iter().filter(|e| game.attached(e.node)).collect();
+        for e in &mut game.entries {
+            // The app was closed while this was written.
+            if let ThreadEntry::Answer { status: status @ AnswerStatus::Streaming, .. } = &mut e.body {
+                *status = AnswerStatus::Stopped;
+            }
+        }
+        // Ids go on after the ones that are there.
+        game.next_id = game.entries.iter().filter_map(|e| e.body.id().strip_prefix('e')?.parse::<u64>().ok()).max().map_or(0, |n| n.saturating_add(1));
+        let line = game.line(game.main_end);
+        for &n in &line {
+            game.ensure(n);
+        }
+        let area = usize::from(game.tree.size()).pow(2);
+        for (n, a) in analyses {
+            let Some(node) = game.nodes.get_mut(&n).filter(|_| a.ownership.len() == area) else { continue };
+            let slot = match a.depth { Depth::Quick => &mut node.quick, Depth::Checked => &mut node.checked };
+            node.visits = if alike(a.visits, game.visits) { game.visits } else { a.visits };
+            *slot = Some(Arc::new(a));
+        }
+        for (n, a) in notebook.second_looks {
+            let Ok(a) = serde_json::from_value::<Analysis>(a) else { continue };
+            if let Some(node) = game.nodes.get_mut(&n).filter(|_| a.ownership.len() == area && a.depth == Depth::Checked) {
+                node.deep = Some(Arc::new(a));
+            }
+        }
+        for &n in &line {
+            game.judge(n);
+        }
+        if game.player.is_some() {
+            game.current = game.main_end;
+        }
+        game.on_disk = (0..game.tree.len()).map(Some).collect();
+        game.saved_tree = game.tree_version;
+        game.saved_notes = game.notes_version;
+        Ok(game)
+    }
+
+    // --- Where things are ----------------------------------------------------------------------
+
+    pub fn kind(&self) -> GameKind {
+        if self.player.is_some() { GameKind::Play } else { GameKind::Record }
+    }
+
+    pub fn you(&self) -> Option<Color> {
+        self.player.as_ref().map(|p| p.you)
+    }
+
+    /// A game against the engine that still goes on.
+    pub fn live(&self) -> bool {
+        self.player.is_some() && !self.ended
+    }
+
+    /// The last move of the game itself.
+    pub fn tip(&self) -> NodeId {
+        self.main_end
+    }
+
+    pub fn on_main(&self, id: NodeId) -> bool {
+        self.main.contains(&id)
+    }
+
+    /// Whether the node is still part of the record. A move that was taken back is not.
+    pub fn attached(&self, id: NodeId) -> bool {
+        self.tree.path(id).first() == Some(&0)
+    }
+
+    fn set_end(&mut self, end: NodeId) {
+        self.main_end = end;
+        self.main = self.tree.path(end).into_iter().collect();
+    }
+
+    fn has_move(&self, id: NodeId) -> bool {
+        self.tree.play(id).is_some()
+    }
+
+    /// The position the line through `id` starts from, then one node for each move. Nodes that
+    /// only hold a comment or place stones are passed over; their stones show with the next move.
+    pub fn line(&self, id: NodeId) -> Vec<NodeId> {
+        let all = if self.on_main(id) { self.tree.path(self.main_end) } else { self.tree.line_through(id) };
+        let first = all.iter().position(|&n| self.has_move(n)).unwrap_or(all.len());
+        let start = all[first.saturating_sub(1)];
+        std::iter::once(start).chain(all.into_iter().skip(first).filter(|&n| n != start && self.has_move(n))).take(MAX_MOVES + 1).collect()
+    }
+
+    /// The move before this one, or the start.
+    fn before(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.tree.parent(id).filter(|_| self.has_move(id))?;
+        let mut at = parent;
+        while !self.has_move(at) {
+            match self.tree.parent(at) {
+                Some(p) => at = p,
+                None => return Some(parent),
+            }
+        }
+        Some(at)
+    }
+
+    /// The analyses to judge a move by. None when stones were set up between the two positions, or
+    /// when the two searches cannot be compared.
+    fn sides(&self, id: NodeId) -> Option<Sides<'_>> {
+        let (before, after) = (self.nodes.get(&self.before(id)?)?, self.nodes.get(&id)?);
+        let parent = self.nodes.get(&self.tree.parent(id)?)?;
+        if !Arc::ptr_eq(&before.position, &parent.position) {
+            return None;
+        }
+        // Two moves in a row by one side: the engine looked at the other one's best move.
+        if self.tree.play(id)?.color != before.position.to_play() {
+            return None;
+        }
+        let ours = |a: &&Arc<Analysis>| self.network.as_ref().is_none_or(|n| *n == a.network);
+        if let (Some(b), Some(a)) = (before.deep.as_ref().filter(ours), after.deep.as_ref().filter(ours)) {
+            return Some(Sides { before: b, after: Some(a), second: true });
+        }
+        let b = before.checked.as_ref()?;
+        let after = after.checked.as_ref().filter(|a| a.network == b.network && alike(before.visits, after.visits));
+        // One that can't be asked about again stays as it is.
+        let last = before.unreadable || self.nodes[&id].unreadable;
+        Some(Sides { before: b, after, second: last })
+    }
+
+    pub fn number(&self, id: NodeId) -> u32 {
+        self.line(id).iter().position(|&n| n == id).unwrap_or(0) as u32
+    }
+
+    /// Works out the positions up to this node.
+    fn ensure(&mut self, id: NodeId) {
+        let mut missing = vec![];
+        let mut at = Some(id);
+        while let Some(n) = at.filter(|n| !self.nodes.contains_key(n)) {
+            missing.push(n);
+            at = self.tree.parent(n);
+        }
+        for n in missing.into_iter().rev() {
+            let parent = self.tree.parent(n).map(|p| &self.nodes[&p]);
+            let setup = self.tree.setup(n);
+            let play = self.tree.play(n);
+            let mut legal = parent.is_none_or(|p| p.legal);
+            let mut told = parent.is_some_and(|p| p.told);
+            let position = match parent {
+                // A remark on its own. Sharing the position says that nothing changed.
+                Some(parent) if setup.is_empty() && play.is_none() => parent.position.clone(),
+                _ => {
+                    let mut position = parent.map_or_else(|| self.tree.position(n), |p| (*p.position).clone());
+                    if !setup.is_empty() || parent.is_none() {
+                        if parent.is_some() { place(&mut position, &setup) }
+                        told |= setup.to_play.is_some();
+                        if !told && play.is_none() {
+                            position.set_to_play(self.tree.first_to_play(n, &position));
+                        }
+                        // The engine gets the stones as they lie from here on.
+                        legal = true;
+                    }
+                    if let Some(m) = play.filter(|_| parent.is_some()) {
+                        let at = Point::from_gtp(&m.point, self.tree.size());
+                        told = true;
+                        if position.play(m.color, at).is_err() {
+                            legal = false;
+                            let _ = position.play_record(m.color, at);
+                        }
+                    }
+                    Arc::new(position)
+                }
+            };
+            let node = Node {
+                position, legal, told, quick: None, checked: None, visits: 0, deep: None, doubt: false, unreadable: false, signals: None, facts: None, visited: false,
+            };
+            self.nodes.insert(n, node);
+        }
+    }
+
+    pub fn position(&mut self, id: NodeId) -> Arc<Position> {
+        self.ensure(id);
+        self.nodes[&id].position.clone()
+    }
+
+    /// The best that is known about a position. After both sides passed that is what was known before.
+    pub fn best(&self, id: NodeId) -> Option<&Arc<Analysis>> {
+        let mut at = id;
+        while self.nodes.get(&at).is_some_and(|n| n.position.passes() >= 2) {
+            at = self.tree.parent(at)?;
+        }
+        let node = self.nodes.get(&at)?;
+        node.deep.as_ref().or(node.checked.as_ref()).or(node.quick.as_ref())
+    }
+
+    fn is_checked(&self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(&id) else { return false };
+        node.checked.as_ref().is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network)) && alike(node.visits, self.visits)
+    }
+
+    /// The position a doubtful move still needs a second look at: the one before it or its own.
+    fn second_look(&self, id: NodeId) -> Option<NodeId> {
+        self.nodes.get(&id).filter(|n| n.doubt)?;
+        let has = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network));
+        [self.before(id)?, id].into_iter().find(|n| !has(n))
+    }
+
+    // --- Moving about and playing --------------------------------------------------------------
+
+    pub fn go(&mut self, node: NodeId) -> Result<(), String> {
+        if !self.attached(node) || !self.line(node).contains(&node) {
+            return Err("That move is not in this game.".into());
+        }
+        self.ensure(node);
+        self.current = node;
+        self.nodes.get_mut(&node).expect("it was just worked out").visited = true;
+        Ok(())
+    }
+
+    pub fn step(&mut self, by: i64) {
+        let line = self.line(self.current);
+        let at = line.iter().position(|&n| n == self.current).unwrap_or(0) as i64;
+        let to = at.saturating_add(by).clamp(0, line.len() as i64 - 1) as usize;
+        // Every move passed on the way counts as seen, as in a replay.
+        let _ = self.go(line[to]);
+    }
+
+    pub fn go_to_main_line(&mut self) {
+        let back = self.tree.path(self.current).into_iter().rev().find(|&n| self.on_main(n)).unwrap_or(0);
+        if self.go(back).is_err() {
+            self.current = self.line(self.main_end)[0];
+        }
+    }
+
+    /// Plays for the side to move at the current position.
+    pub fn play(&mut self, point: &str) -> Result<(), String> {
+        let position = self.position(self.current);
+        let size = position.size();
+        if self.live() {
+            if self.current != self.main_end {
+                return Err("You are looking at an earlier move. Go back to the game to play on.".into());
+            }
+            if Some(position.to_play()) != self.you() {
+                return Err("Wait for your opponent's move.".into());
+            }
+        }
+        let at = sidestone_core::board::parse_move(point, size).ok_or("That is not a point on this board.")?;
+        position.as_ref().clone().play(position.to_play(), at).map_err(|e| e.to_string())?;
+        if self.number(self.current) as usize >= MAX_MOVES {
+            return Err("This line is as long as Sidestone can follow.".into());
+        }
+        let node = self.append(self.current, position.to_play(), at.map_or("pass".into(), |p| p.gtp(size)))?;
+        self.go(node)
+    }
+
+    /// Adds a move to the record. In a live game it becomes the end of the game.
+    pub fn append(&mut self, parent: NodeId, color: Color, point: String) -> Result<NodeId, String> {
+        let had = self.tree.len();
+        let node = self.tree.add_move(parent, &Play { color, point }).map_err(|e| e.to_string())?;
+        if self.tree.len() > had {
+            self.tree_version += 1;
+        }
+        self.ensure(node);
+        if self.live() && parent == self.main_end {
+            self.set_end(node);
+        }
+        Ok(node)
+    }
+
+    /// Takes back the person's last move and everything after it.
+    pub fn undo(&mut self) -> Result<(), String> {
+        if !self.live() {
+            return Err("The game is over. Step back through the moves instead.".into());
+        }
+        let own = self.last_own().ok_or("You have not played a move yet.")?;
+        let back = self.before(own).unwrap_or(0);
+        self.tree.remove(own).map_err(|e| e.to_string())?;
+        self.tree_version += 1;
+        self.set_end(back);
+        self.thinking = None;
+        self.problem = None;
+        let tree = &self.tree;
+        let kept = |n: NodeId| tree.path(n).first() == Some(&0);
+        self.nodes.retain(|&n, _| kept(n));
+        self.entries.retain(|e| kept(e.node));
+        self.notes_version += 1;
+        if let Some((id, cancel)) = &self.chat
+            && !self.entries.iter().any(|e| e.body.id() == id)
+        {
+            cancel.cancel();
+            self.chat = None;
+        }
+        self.go(back)
+    }
+
+    /// The person's last move in the game itself.
+    pub fn last_own(&self) -> Option<NodeId> {
+        let you = self.you()?;
+        self.tree.path(self.main_end).into_iter().rev().find(|&n| self.tree.play(n).is_some_and(|m| m.color == you))
+    }
+
+    pub fn end(&mut self, result: String) {
+        self.ended = true;
+        self.thinking = None;
+        self.problem = None;
+        self.set_result(result);
+    }
+
+    pub fn set_result(&mut self, result: String) {
+        let mut info = self.tree.info();
+        info.result = result;
+        self.tree.set_info(&info);
+        self.tree_version += 1;
+        self.notes_version += 1;
+    }
+
+    /// A game that ended with two passes, and whose points are not counted yet.
+    pub fn uncounted(&self) -> bool {
+        self.player.is_some() && self.ended && self.both_passed() && !self.counting && self.tree.info().result.is_empty()
+    }
+
+    pub fn both_passed(&self) -> bool {
+        self.nodes.get(&self.main_end).is_some_and(|n| n.position.passes() >= 2)
+    }
+
+    /// Whether the opponent has to move and nobody is thinking about it yet.
+    pub fn needs_reply(&self) -> bool {
+        self.live() && self.thinking.is_none() && self.problem.is_none() && self.nodes.get(&self.main_end).is_some_and(|n| Some(n.position.to_play()) != self.you())
+    }
+
+    // --- What to ask the engine ----------------------------------------------------------------
+
+    /// The position as the engine takes it. After a move against the rules, the stones as they lie.
+    pub fn engine_line(&mut self, id: NodeId) -> Result<Line, String> {
+        self.ensure(id);
+        let node = &self.nodes[&id];
+        if node.legal {
+            return self.tree.line(id).map_err(|e| e.to_string());
+        }
+        let p = &node.position;
+        let setup = p.points().filter_map(|q| Some(Play { color: p.at(q)?, point: q.gtp(p.size()) })).collect();
+        Ok(Line { size: p.size(), rules: p.rules(), komi: p.komi(), setup, moves: vec![], to_play: p.to_play() })
+    }
+
+    /// Whether the engine still has something to say about this position.
+    fn lacks(&self, id: NodeId, depth: Depth) -> bool {
+        let Some(node) = self.nodes.get(&id) else { return false };
+        // After two passes KataGo sees a clean-up phase, not the game.
+        !node.unreadable
+            && node.position.passes() < 2
+            && match depth { Depth::Quick => node.quick.is_none() && node.checked.is_none(), Depth::Checked => !self.is_checked(id) }
+    }
+
+    /// The next question about the board in front of the person, the most urgent first: the graph,
+    /// then the two sides of the move that the coach may have to speak about.
+    pub fn next_in_front(&mut self, able: Able) -> Option<Job> {
+        let here = self.current;
+        self.ensure(here);
+        let mut wanted: Vec<(NodeId, Option<u32>)> = vec![];
+        let visits = Some(self.visits.saturating_mul(SECOND_LOOK));
+        let first = |n: NodeId| (n, None);
+        if self.live() {
+            let own = self.last_own();
+            wanted.extend(own.and_then(|n| self.before(n)).map(first));
+            wanted.extend(own.map(first));
+            wanted.extend(own.and_then(|n| self.second_look(n)).map(|n| (n, visits)));
+            wanted.extend([here, self.main_end].map(first));
+        } else {
+            wanted.push(first(here));
+            wanted.extend(self.before(here).map(first));
+            wanted.extend(self.second_look(here).map(|n| (n, visits)));
+        }
+        let quick = able.quick.then(|| [here, self.main_end].into_iter().find(|&n| (n == here || self.live()) && self.lacks(n, Depth::Quick))).flatten();
+        if let Some(n) = quick {
+            return self.job(n, Depth::Quick, None);
+        }
+        let (node, visits) = wanted.into_iter().filter(|_| able.checked).find(|&(n, visits)| visits.is_some() || self.lacks(n, Depth::Checked))?;
+        self.job(node, Depth::Checked, visits)
+    }
+
+    fn job(&mut self, node: NodeId, depth: Depth, visits: Option<u32>) -> Option<Job> {
+        self.engine_line(node).ok().map(|line| Job { node, depth, line, visits })
+    }
+
+    /// The whole game in one question for the quick network: the line, and the node of each turn.
+    pub fn sweep(&mut self) -> Option<(Line, Vec<NodeId>)> {
+        let nodes = self.line(self.main_end);
+        for &n in &nodes {
+            self.ensure(n);
+        }
+        let good = nodes.iter().take_while(|n| self.nodes[n].legal && self.nodes[n].position.passes() < 2).count();
+        // For a few positions the questions about the board do.
+        if nodes[..good].iter().filter(|&&n| self.lacks(n, Depth::Quick)).count() < 4 {
+            return None;
+        }
+        let line = self.tree.line(*nodes[..good].last()?).ok()?;
+        // Stones set up in mid-game start a new line there.
+        let from = good.checked_sub(line.moves.len() + 1)?;
+        Some((line, nodes[from..good].to_vec()))
+    }
+
+    /// The next position of the game to look at while nothing else is asked: from the board on,
+    /// then the part before it.
+    pub fn next_behind(&mut self, able: Able) -> Option<Job> {
+        let nodes = self.line(self.main_end);
+        for &n in &nodes {
+            self.ensure(n);
+        }
+        let at = nodes.iter().position(|&n| n == self.current).unwrap_or(0);
+        for (depth, can) in [(Depth::Quick, able.quick), (Depth::Checked, able.checked)] {
+            let mut order = nodes[at..].iter().chain(nodes[..at].iter().rev());
+            if can && let Some(&n) = order.find(|&&n| Some(n) != self.busy && self.lacks(n, depth)) {
+                return self.job(n, depth, None);
+            }
+        }
+        let order = nodes[at..].iter().chain(nodes[..at].iter().rev());
+        let node = order.filter(|_| able.checked).find_map(|&n| self.second_look(n)).filter(|&n| Some(n) != self.busy)?;
+        self.job(node, Depth::Checked, Some(self.visits.saturating_mul(SECOND_LOOK)))
+    }
+
+    /// Whether an answer to this question is still of use to somebody.
+    pub fn still_wanted(&mut self, job: &Job, in_front: bool, able: Able) -> bool {
+        let lacking = match job.visits {
+            None => self.lacks(job.node, job.depth),
+            Some(_) => self.next_moves(job.node).into_iter().chain([job.node]).any(|n| self.second_look(n) == Some(job.node)),
+        };
+        if !self.attached(job.node) || !lacking {
+            return false;
+        }
+        if !in_front {
+            return true;
+        }
+        let Some(next) = self.next_in_front(able) else { return false };
+        // A replay faster than the strong network would otherwise drop every check half way.
+        let passed = !self.live() && job.depth == Depth::Checked && next.depth == Depth::Checked && self.near(job.node);
+        passed || (next.node, next.depth, next.visits) == (job.node, job.depth, job.visits)
+    }
+
+    /// Whether the person has only just gone past this position.
+    pub fn near(&self, id: NodeId) -> bool {
+        let line = self.line(self.current);
+        let at = line.iter().position(|&n| n == self.current).unwrap_or(0);
+        line[at.saturating_sub(NOTE_BACK)..=at].contains(&id)
+    }
+
+    pub fn refuse(&mut self, id: NodeId) {
+        if let Some(n) = self.nodes.get_mut(&id) {
+            n.unreadable = true;
+            self.judge_around(id);
+        }
+    }
+
+    /// Takes the engine's answer about a position. False when the position is gone.
+    pub fn learn(&mut self, id: NodeId, analysis: Analysis) -> bool {
+        if !self.attached(id) {
+            return false;
+        }
+        self.ensure(id);
+        if analysis.depth == Depth::Checked && self.network.as_ref() != Some(&analysis.network) {
+            self.network = Some(analysis.network.clone());
+        }
+        let node = self.nodes.get_mut(&id).expect("it was just worked out");
+        match analysis.depth {
+            Depth::Quick => node.quick = Some(Arc::new(analysis)),
+            Depth::Checked => (node.checked, node.visits) = (Some(Arc::new(analysis)), self.visits),
+        }
+        node.signals = None;
+        self.notes_version += 1;
+        self.judge_around(id);
+        true
+    }
+
+    /// Takes the answer of a second look.
+    pub fn learn_more(&mut self, id: NodeId, analysis: Analysis) -> bool {
+        if !self.attached(id) {
+            return false;
+        }
+        self.ensure(id);
+        let node = self.nodes.get_mut(&id).expect("it was just worked out");
+        (node.deep, node.signals) = (Some(Arc::new(analysis)), None);
+        self.notes_version += 1;
+        self.judge_around(id);
+        true
+    }
+
+    fn judge_around(&mut self, id: NodeId) {
+        self.judge(id);
+        for child in self.next_moves(id) {
+            self.judge(child);
+        }
+    }
+
+    /// The moves played from here, also behind nodes that only hold a remark.
+    pub fn next_moves(&self, id: NodeId) -> Vec<NodeId> {
+        let mut found = vec![];
+        let mut look: Vec<NodeId> = self.tree.children(id).iter().rev().copied().collect();
+        while let Some(n) = look.pop() {
+            if self.has_move(n) { found.push(n) } else { look.extend(self.tree.children(n).iter().rev()) }
+        }
+        found
+    }
+
+    // --- What is known about a move ------------------------------------------------------------
+
+    /// Settles what a move cost, once both sides of it are checked.
+    fn judge(&mut self, id: NodeId) {
+        if !self.nodes.contains_key(&id) || self.sides(id).is_none_or(|s| s.after.is_none()) {
+            return;
+        }
+        let Some((facts, doubt)) = self.assess(id) else { return };
+        let node = self.nodes.get_mut(&id).expect("looked up above");
+        node.doubt = doubt;
+        if facts.verdict.is_some() {
+            node.facts = Some(Arc::new(facts));
+        }
+    }
+
+    /// What is known about a move now, and whether a second look has to settle its verdict.
+    fn assess(&self, id: NodeId) -> Option<(MoveFacts, bool)> {
+        let play = self.tree.play(id)?;
+        let position = &self.nodes[&self.tree.parent(id)?].position;
+        let sides = self.sides(id);
+        let facts = |after: Option<&Analysis>| {
+            let mut facts = move_facts(position, play.color, &play.point, sides.as_ref().map(|s| &**s.before), after, &self.thresholds);
+            facts.move_number = self.number(id);
+            facts
+        };
+        let found = facts(sides.as_ref().and_then(|s| s.after).map(|a| &**a));
+        let close = found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < self.thresholds.mistake * CLOSE);
+        if close && sides.as_ref().is_some_and(|s| !s.second) { Some((facts(None), true)) } else { Some((found, false)) }
+    }
+
+    /// Everything known about the move of this node, with a verdict only when it may have one.
+    pub fn facts_of(&mut self, id: NodeId) -> Option<MoveFacts> {
+        self.ensure(id);
+        if let Some(f) = &self.nodes[&id].facts {
+            return Some(f.as_ref().clone());
+        }
+        self.assess(id).map(|(facts, _)| facts)
+    }
+
+    /// Takes the settings that change what the coach says.
+    pub fn configure(&mut self, settings: &Settings, new_level: bool) {
+        if new_level {
+            self.terms = Terms::new(&settings.level);
+        }
+        self.visits = settings.engine.checked_visits;
+        if self.thresholds != settings.thresholds() {
+            self.thresholds = settings.thresholds();
+            let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+            for &id in &ids {
+                self.nodes.get_mut(&id).expect("listed above").facts = None;
+            }
+            for id in ids {
+                self.judge(id);
+            }
+        }
+    }
+
+    /// The phase of the position at the end of this part of a line.
+    fn phase(&mut self, line: &[NodeId]) -> PhaseReading {
+        let mut tracker = PhaseTracker::default();
+        let (&last, before) = line.split_last().expect("a line has a start");
+        for &n in before {
+            let (signals, number) = self.signals(n);
+            tracker.advance(&signals, number);
+        }
+        self.ensure(last);
+        let mut reading = tracker.next(&self.nodes[&last].position, self.best(last).map(|a| &**a));
+        if self.ended && last == self.main_end && reading.phase != Phase::Finished {
+            reading.phase = Phase::Finished;
+            reading.text = "The game is over.".into();
+        }
+        reading
+    }
+
+    fn signals(&mut self, id: NodeId) -> (Signals, u32) {
+        self.ensure(id);
+        let node = &self.nodes[&id];
+        let signals = node.signals.unwrap_or_else(|| Signals::read(&node.position, self.best(id).map(|a| &**a)));
+        let number = node.position.move_number();
+        self.nodes.get_mut(&id).expect("it was just worked out").signals = Some(signals);
+        (signals, number)
+    }
+
+    pub fn position_facts(&mut self, id: NodeId) -> PositionFacts {
+        let line = self.line(id);
+        let at = line.iter().position(|&n| n == id).unwrap_or(0);
+        let phase = self.phase(&line[..=at]);
+        let mut facts = position_facts(&self.nodes[&id].position, self.best(id).map(|a| &**a), &phase);
+        facts.move_number = at as u32;
+        facts
+    }
+
+    // --- The coach -----------------------------------------------------------------------------
+
+    fn new_id(&mut self) -> String {
+        self.next_id += 1;
+        format!("e{}", self.next_id - 1)
+    }
+
+    /// Adds to the thread and returns the entry's id.
+    pub fn say(&mut self, node: NodeId, about_move: bool, body: impl FnOnce(String, u32) -> ThreadEntry) -> String {
+        let id = self.new_id();
+        let body = body(id.clone(), self.number(node));
+        self.entries.push(Entry { node, about_move, body });
+        self.notes_version += 1;
+        id
+    }
+
+    /// A notice that judges no move.
+    pub fn notice(&mut self, node: NodeId, title: &str, text: String, sources: Vec<Source>) {
+        let title = title.to_string();
+        self.say(node, false, |id, move_number| ThreadEntry::Note { id, move_number, note: Note { move_number, verdict: None, title, text, sources }, can_take_back: false });
+    }
+
+    /// Takes back a notice that starts with these words.
+    pub fn unsay(&mut self, node: NodeId, start: &str) {
+        self.entries.retain(|e| !(e.node == node && matches!(&e.body, ThreadEntry::Note { note, .. } if note.text.starts_with(start))));
+    }
+
+    /// Finds an entry that may have gone in the meantime.
+    pub fn entry(&mut self, id: &str) -> Option<&mut ThreadEntry> {
+        self.notes_version += 1;
+        self.entries.iter_mut().map(|e| &mut e.body).find(|e| e.id() == id)
+    }
+
+    /// Lets the coach speak about a move, if it has something to say and may say it now. Returns
+    /// the entry's id with the note and its facts.
+    ///
+    /// `able` tells whether a verdict can still come: then the coach waits for it.
+    pub fn comment(&mut self, id: NodeId, settings: &Settings, able: Able) -> Option<(String, Note, MoveFacts)> {
+        if !self.attached(id) || !self.has_move(id) {
+            return None;
+        }
+        self.ensure(id);
+        let old = self.entries.iter().position(|e| e.node == id && e.about_move);
+        let settled = self.nodes[&id].facts.clone();
+        match (&settled, old) {
+            (None, _) if able.checked && !self.nodes[&id].unreadable => return None,
+            (None, Some(_)) => return None,
+            // A note made without the engine gives way to one with a verdict.
+            (Some(_), Some(i)) if !matches!(&self.entries[i].body, ThreadEntry::Note { note, .. } if note.verdict.is_none()) => return None,
+            _ => {}
+        }
+        let you = self.you();
+        if !self.live() {
+            // Notes on a record come as the person reaches the move, not all at once.
+            if !self.near(id) || id != self.current && !self.nodes[&id].visited {
+                return None;
+            }
+        }
+        let facts = settled.map(|f| (*f).clone()).or_else(|| self.facts_of(id))?;
+        if !wants_note(settings.coach, &facts, you) {
+            return None;
+        }
+        let mut terms = std::mem::take(&mut self.terms);
+        let note = move_note(&facts, &self.scene(id)?, &mut terms);
+        self.terms = terms;
+        let mut note = note;
+        // The verdict has its own mark beside the title.
+        note.title = played(&facts, you);
+        if let Some(i) = old {
+            self.entries.remove(i);
+        }
+        let said = note.clone();
+        let entry = self.say(id, true, |id, move_number| ThreadEntry::Note { id, move_number, note: said, can_take_back: false });
+        Some((entry, note, facts))
+    }
+
+    fn scene(&self, id: NodeId) -> Option<Scene<'_>> {
+        let sides = self.sides(id);
+        Some(Scene {
+            before: &self.nodes[&self.tree.parent(id)?].position,
+            before_analysis: sides.as_ref().map(|s| &**s.before),
+            after_analysis: sides.and_then(|s| s.after).map(|a| &**a),
+            you: self.you(),
+        })
+    }
+
+    /// Says once that a new part of the game has begun.
+    pub fn announce_phase(&mut self) {
+        if !self.live() || self.best(self.main_end).is_none() {
+            return;
+        }
+        let line = self.line(self.main_end);
+        let reading = self.phase(&line);
+        let (title, advice) = match reading.phase {
+            Phase::Middle => ("The middle game has started", "Look after your weak groups first, then lean on your opponent's."),
+            Phase::Endgame => ("The endgame has started", "From here the game is about borders. Close the ones worth most, and prefer moves your opponent has to answer."),
+            _ => return,
+        };
+        let is = |e: &Entry, t: &str| matches!(&e.body, ThreadEntry::Note { note, .. } if note.verdict.is_none() && note.title == t);
+        if self.entries.iter().any(|e| is(e, title) || is(e, "The endgame has started")) {
+            return;
+        }
+        let score = self.best(self.main_end).map(|a| score_text(a.score)).unwrap_or_default();
+        self.notice(self.main_end, title, format!("{} {advice}", reading.text), vec![Source { kind: SourceKind::Engine, label: format!("KataGo · {score}") }]);
+    }
+
+    pub fn review(&mut self) -> Review {
+        let line = self.line(self.main_end);
+        let mut tracker = PhaseTracker::default();
+        let mut moves = vec![];
+        for (i, &n) in line.iter().enumerate() {
+            let (signals, number) = self.signals(n);
+            let phase = tracker.advance(&signals, number);
+            let Some(play) = self.tree.play(n).filter(|_| i > 0) else { continue };
+            let node = &self.nodes[&n];
+            let blank = Note { move_number: i as u32, verdict: None, title: String::new(), text: String::new(), sources: vec![] };
+            let (facts, note) = match &node.facts {
+                Some(f) if f.verdict >= Some(Verdict::Mistake) => {
+                    let scene = self.scene(n).expect("a move has a position before it");
+                    // Every note stands alone here, so words are not explained over and over.
+                    let mut note = move_note(f, &scene, &mut Terms::new("1d"));
+                    note.title = played(f, self.you());
+                    ((**f).clone(), note)
+                }
+                Some(f) => ((**f).clone(), blank),
+                None => (unjudged(i as u32, play), blank),
+            };
+            moves.push(ReviewMove { facts, phase, note, board: node.position.board_string() });
+        }
+        review(&moves, self.you())
+    }
+
+    // --- For the interface ---------------------------------------------------------------------
+
+    pub fn view(&mut self, settings: &Settings, revision: u64) -> GameView {
+        self.ensure(self.current);
+        let line = self.line(self.current);
+        for &n in &line {
+            self.ensure(n);
+        }
+        let at = line.iter().position(|&n| n == self.current).unwrap_or(0);
+        let facts = self.position_facts(self.current);
+        let own = if self.live() && settings.offer_take_back { self.last_own() } else { None };
+        let here: HashSet<NodeId> = line.iter().copied().collect();
+        let thread = self.entries.iter().filter(|e| here.contains(&e.node)).map(|e| {
+            let mut body = e.body.clone();
+            if let ThreadEntry::Note { can_take_back, note, .. } = &mut body {
+                *can_take_back = e.about_move && own == Some(e.node) && note.verdict >= Some(Verdict::Mistake);
+            }
+            body
+        });
+        let thread = thread.collect();
+        let position = &self.nodes[&self.current].position;
+        let info = self.tree.info();
+        GameView {
+            id: self.id.clone(),
+            kind: self.kind(),
+            saved: self.saved(),
+            you: self.you(),
+            opponent: self.player.as_ref().map(|p| opponent_text(&p.rank)),
+            node: self.current,
+            move_number: at as u32,
+            line_length: line.len() as u32 - 1,
+            board: position.board_string(),
+            to_play: position.to_play(),
+            last_move: self.tree.play(self.current).filter(|_| at > 0).map(|m| m.point),
+            ko_point: position.ko().map(|p| p.gtp(position.size())),
+            captures: Captures { black: position.captures(Color::Black), white: position.captures(Color::White) },
+            line: line.iter().enumerate().skip(1).filter_map(|(i, &n)| self.item(n, i as u32, line[i - 1])).collect(),
+            variation: !self.on_main(self.current),
+            analysis: self.best(self.current).map(|a| Analysis { ownership_stdev: vec![], ..(**a).clone() }),
+            facts: Some(facts),
+            thinking: self.thinking.is_some(),
+            ended: !self.live(),
+            result: Some(info.result.clone()).filter(|r| !r.is_empty()),
+            info,
+            thread,
+            revision,
+            problem: self.problem.clone(),
+        }
+    }
+
+    fn item(&self, id: NodeId, number: u32, before: NodeId) -> Option<MoveItem> {
+        let Play { color, point } = self.tree.play(id)?;
+        let node = &self.nodes[&id];
+        let taken = node.position.captures(color).saturating_sub(self.nodes[&before].position.captures(color));
+        Some(MoveItem {
+            node: id, number, color, point,
+            verdict: node.facts.as_ref().and_then(|f| f.verdict),
+            loss: node.facts.as_ref().and_then(|f| f.loss),
+            score_after: self.best(id).map(|a| a.score),
+            key: node.facts.as_ref().map_or(taken >= KEY_CAPTURE, |f| is_key_move(f)),
+        })
+    }
+
+    // --- Saving --------------------------------------------------------------------------------
+
+    /// A game against the engine saves itself. A record counts as changed once moves were tried in it.
+    fn saved(&self) -> bool {
+        self.library_id.is_some() && (self.live() || self.saved_tree == self.tree_version)
+    }
+
+    fn saves_itself(&self) -> bool {
+        !self.removed && (self.library_id.is_some() || self.player.is_some() && self.main_end != 0)
+    }
+
+    /// Whether there is something to write without being asked: moves, and notes or analyses.
+    pub fn unsaved(&self) -> (bool, bool) {
+        if !self.saves_itself() { return (false, false) }
+        (self.player.is_some() && self.saved_tree != self.tree_version, self.saved_notes != self.notes_version)
+    }
+
+    /// `asked`: the person wants the game saved with everything tried in it.
+    pub fn save_plan(&self, asked: bool) -> Option<SavePlan> {
+        let (tree, notes) = self.unsaved();
+        if !asked && !tree && !notes {
+            return None;
+        }
+        let tree = (asked || tree).then(|| self.tree.clone());
+        let ids = if tree.is_some() { self.tree.saved_ids() } else { self.on_disk.clone() };
+        let saved = |n: NodeId| ids.get(n).copied().flatten();
+        let entries = self.entries.iter().filter_map(|e| Some(Entry { node: saved(e.node)?, ..e.clone() })).collect();
+        let second_looks = self.nodes.iter().filter_map(|(&n, node)| Some((saved(n)?, compact(node.deep.as_ref()?)))).collect();
+        let notebook = Notebook { player: self.player.clone(), ended: self.ended, main_end: saved(self.main_end), entries, second_looks };
+        let analyses = self.nodes.iter().filter_map(|(&n, node)| Some((saved(n)?, node.checked.as_ref().or(node.quick.as_ref())?.clone()))).collect();
+        Some(SavePlan { library_id: self.library_id.clone(), tree, notebook, analyses, ids, tree_version: self.tree_version, notes_version: self.notes_version })
+    }
+
+    pub fn was_saved(&mut self, plan: Saved) {
+        self.library_id = Some(plan.library_id);
+        self.removed = false;
+        self.on_disk = plan.ids;
+        if plan.wrote_tree {
+            self.saved_tree = plan.tree_version;
+        }
+        self.saved_notes = plan.notes_version;
+    }
+
+    pub fn forget_file(&mut self) {
+        self.library_id = None;
+        self.removed = true;
+        self.on_disk = vec![];
+        self.saved_tree = 0;
+    }
+}
+
+/// The two analyses around a move.
+struct Sides<'a> {
+    before: &'a Arc<Analysis>,
+    /// None when it is missing or cannot be compared with the one before.
+    after: Option<&'a Arc<Analysis>>,
+    /// They are as good as they get: a longer look, or one that can't be repeated.
+    second: bool,
+}
+
+/// Whether two searches had about the same visits, as a comparison needs. The engine may add a few.
+fn alike(a: u32, b: u32) -> bool {
+    a.max(b) <= a.min(b) + a.min(b) / 4 + 2
+}
+
+/// An analysis without the digits nobody reads: a game's file stays under about a megabyte.
+pub fn compact(a: &Analysis) -> Value {
+    let mut v = json!(Analysis { ownership_stdev: vec![], ownership: vec![], ..a.clone() });
+    v["ownership"] = a.ownership.iter().map(|o| json!((f64::from(*o) * 100.0).round() / 100.0)).collect();
+    v
+}
+
+/// What a finished save tells the game.
+pub struct Saved { library_id: String, ids: Vec<Option<NodeId>>, wrote_tree: bool, tree_version: u64, notes_version: u64 }
+
+impl SavePlan {
+    pub fn done(self, library_id: String) -> Saved {
+        Saved { library_id, wrote_tree: self.tree.is_some(), ids: self.ids, tree_version: self.tree_version, notes_version: self.notes_version }
+    }
+}
+
+fn unjudged(move_number: u32, play: Play) -> MoveFacts {
+    MoveFacts {
+        move_number, color: play.color, point: play.point, verdict: None, loss: None, score_before: None, score_after: None, best: None,
+        punish: vec![], motifs: vec![], best_motifs: vec![], captured: 0,
+    }
+}
+
+pub fn name(color: Color) -> &'static str {
+    match color { Color::Black => "Black", Color::White => "White" }
+}
+
+/// "You played S14".
+fn played(m: &MoveFacts, you: Option<Color>) -> String {
+    let who = if you == Some(m.color) { "You" } else { name(m.color) };
+    if m.point == "pass" { format!("{who} passed") } else { format!("{who} played {}", m.point) }
+}
+
+pub fn score_text(score: f64) -> String {
+    let v = format!("{:.1}", score.abs());
+    if v == "0.0" { "Even".into() } else { format!("{}+{v}", if score > 0.0 { "B" } else { "W" }) }
+}
+
+fn opponent_text(rank: &str) -> String {
+    if rank == "max" { "full strength".into() } else { format!("plays like {}", rank.replace('k', " kyu").replace('d', " dan")) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ABLE: Able = Able { quick: true, checked: true };
+
+    fn new_game(size: u8, you: Color) -> Game {
+        let tree = Tree::new(&GameInfo { size, komi: 6.5, ..Default::default() }).unwrap();
+        Game::start(1, tree, Player { you, rank: "10k".into() }, &Settings::default())
+    }
+
+    /// An answer that says this score, with one best move.
+    fn says(size: u8, depth: Depth, score: f64, best: &str) -> Analysis {
+        let candidates = vec![sidestone_core::types::Candidate { point: best.into(), visits: 40, winrate: 0.5, score, loss: 0.0, pv: vec![best.into()] }];
+        Analysis { depth, network: "strong".into(), visits: 40, winrate: 0.5, score, score_stdev: 5.0, candidates, ownership: vec![0.0; usize::from(size).pow(2)], ownership_stdev: vec![] }
+    }
+
+    fn reply(g: &mut Game, point: &str) -> NodeId {
+        let (at, color) = (g.tip(), g.position(g.tip()).to_play());
+        let n = g.append(at, color, point.into()).unwrap();
+        g.go(n).unwrap();
+        n
+    }
+
+    #[test]
+    fn a_blunder_is_told_after_the_reply_and_taking_back_removes_both_moves() {
+        let mut g = new_game(9, Color::Black);
+        let settings = Settings::default();
+        assert!(g.learn(g.current, says(9, Depth::Checked, 0.0, "E5")));
+        g.play("A1").unwrap();
+        let own = g.current;
+        assert_eq!(g.play("B2"), Err("Wait for your opponent's move.".into()));
+        let answer = reply(&mut g, "E5");
+
+        // The quick network alone never blames a move, however bad it looks.
+        g.learn(own, says(9, Depth::Quick, -40.0, "E5"));
+        assert!(g.comment(own, &settings, ABLE).is_none());
+        // The check of the move arrives when the board already shows the reply.
+        g.learn(own, says(9, Depth::Checked, -20.0, "E5"));
+        let (_, note, _) = g.comment(own, &settings, ABLE).unwrap();
+        assert_eq!((note.verdict, note.title.as_str()), (Some(Verdict::Blunder), "You played A1"));
+        assert!(!note.text.contains("E5"), "the better move stays unnamed: {}", note.text);
+        assert!(g.comment(own, &settings, ABLE).is_none(), "a move is judged once");
+        let v = g.view(&settings, 1);
+        assert_eq!((v.move_number, v.line[0].verdict, v.line[1].verdict), (2, Some(Verdict::Blunder), None));
+        assert!(matches!(&v.thread[..], [ThreadEntry::Note { move_number: 1, can_take_back: true, .. }]));
+
+        g.undo().unwrap();
+        let v = g.view(&settings, 2);
+        assert_eq!((v.move_number, v.line_length, v.thread.len(), v.board.contains(['X', 'O'])), (0, 0, 0, false));
+        // Answers that were on their way belong to moves that are gone, and stay out.
+        assert!(!g.learn(own, says(9, Depth::Checked, 3.0, "E5")) && !g.learn(answer, says(9, Depth::Checked, 3.0, "E5")));
+        // The same move again is a new node, not judged by the old answers.
+        g.play("A1").unwrap();
+        assert_ne!(g.current, own);
+        assert_eq!(g.view(&settings, 3).line[0].verdict, None);
+    }
+
+    #[test]
+    fn the_engine_is_asked_about_the_move_that_may_need_a_word_first() {
+        let mut g = new_game(9, Color::Black);
+        let start = g.current;
+        g.play("E5").unwrap();
+        let own = g.current;
+        let first = g.next_in_front(ABLE).unwrap();
+        assert_eq!((first.node, first.depth, first.line.moves.len()), (own, Depth::Quick, 1));
+        g.learn(own, says(9, Depth::Quick, 0.0, "C3"));
+        let tip = reply(&mut g, "C3");
+        g.learn(tip, says(9, Depth::Quick, 0.0, "G7"));
+        let mut order = vec![];
+        while let Some(job) = g.next_in_front(ABLE) {
+            assert_eq!(job.depth, Depth::Checked);
+            order.push(job.node);
+            g.learn(job.node, says(9, Depth::Checked, 0.0, "E5"));
+        }
+        assert_eq!(order, [start, own, tip]);
+        assert!(g.next_in_front(Able { quick: true, checked: false }).is_none());
+    }
+
+    #[test]
+    fn a_record_keeps_its_main_line_when_moves_are_tried() {
+        let sgf = b"(;SZ[9]KM[6.5];B[ee];C[only words];W[cc];B[gg])";
+        let mut g = Game::restore(1, "g1".into(), Tree::parse(sgf).unwrap(), Notebook::default(), HashMap::new(), &Settings::default()).unwrap();
+        let settings = Settings::default();
+        let v = g.view(&settings, 1);
+        assert_eq!((v.move_number, v.line_length, v.ended, v.saved), (0, 3, true, true));
+        g.step(100);
+        let end = g.current;
+        // Walking on leaves a running check alone, jumping away does not.
+        g.nodes.values_mut().for_each(|n| n.quick = Some(Arc::new(says(9, Depth::Quick, 0.0, "E5"))));
+        g.step(-1);
+        let job = g.next_in_front(ABLE).unwrap();
+        assert_eq!((job.node, job.depth), (g.current, Depth::Checked));
+        g.step(1);
+        assert!(g.still_wanted(&job, true, ABLE));
+        g.learn(end, says(9, Depth::Checked, 0.0, "E5"));
+        g.learn(job.node, says(9, Depth::Checked, 0.0, "E5"));
+        assert!(!g.still_wanted(&job, true, ABLE));
+        // Beyond the last move of the record is a variation too.
+        g.play("C5").unwrap();
+        let v = g.view(&settings, 2);
+        assert_eq!((v.variation, v.move_number, v.line_length, v.saved), (true, 4, 4, false));
+        g.go_to_main_line();
+        assert_eq!((g.current, g.view(&settings, 3).line_length), (end, 3));
+        // The record's own next move is no variation.
+        g.step(-1);
+        g.play("G3").unwrap();
+        assert_eq!((g.current, g.view(&settings, 4).variation), (end, false));
+        assert!(!g.unsaved().0, "trying moves does not write over the record");
+        let plan = g.save_plan(true).unwrap();
+        let again = Tree::parse(plan.tree.as_ref().unwrap().to_sgf().as_bytes()).unwrap();
+        let g = Game::restore(2, "g1".into(), again, plan.notebook, HashMap::new(), &settings).unwrap();
+        assert_eq!(g.line(g.tip()).len(), 4, "the tried move is kept, and still not part of the game");
+    }
+
+    #[test]
+    fn a_saved_game_comes_back_with_its_thread_and_verdicts() {
+        let settings = Settings::default();
+        let mut g = new_game(9, Color::Black);
+        g.learn(g.current, says(9, Depth::Checked, 0.0, "E5"));
+        g.play("B1").unwrap();
+        g.undo().unwrap();
+        g.play("A1").unwrap();
+        let own = g.current;
+        g.learn(own, says(9, Depth::Checked, -20.0, "E5"));
+        g.comment(own, &settings, ABLE).unwrap();
+        reply(&mut g, "E5");
+        g.say(own, false, |id, move_number| ThreadEntry::Answer { id, move_number, text: "So far".into(), sources: vec![], model: "m".into(), status: AnswerStatus::Streaming, error: None, dropped: 0 });
+        let before = g.view(&settings, 1);
+
+        let plan = g.save_plan(false).unwrap();
+        let tree = Tree::parse(plan.tree.as_ref().unwrap().to_sgf().as_bytes()).unwrap();
+        let notebook = serde_json::from_value(serde_json::to_value(&plan.notebook).unwrap()).unwrap();
+        let analyses = plan.analyses.iter().map(|(n, a)| (*n, (**a).clone())).collect();
+        let mut back = Game::restore(2, "m1".into(), tree, notebook, analyses, &settings).unwrap();
+        let after = back.view(&settings, 1);
+        assert_eq!((after.move_number, after.you, after.ended, after.board), (2, Some(Color::Black), false, before.board));
+        assert_eq!(after.line[0].verdict, Some(Verdict::Blunder));
+        assert_eq!(after.thread[0], before.thread[0]);
+        assert!(matches!(&after.thread[1], ThreadEntry::Answer { status: AnswerStatus::Stopped, text, .. } if text == "So far"));
+        back.undo().unwrap();
+        assert_eq!(back.view(&settings, 2).move_number, 0);
+    }
+
+    #[test]
+    fn a_move_against_the_rules_in_a_record_does_not_stop_the_analysis() {
+        // White retakes a ko at once, which the engine would refuse as a line of moves.
+        let sgf = b"(;SZ[9]KM[0]AB[ba][ab][bc]AW[ca][db][cc][bb]PL[B];B[cb];W[bb];B[gg])";
+        let mut g = Game::restore(1, "g1".into(), Tree::parse(sgf).unwrap(), Notebook::default(), HashMap::new(), &Settings::default()).unwrap();
+        let line = g.line(g.tip());
+        assert!(Position::from_line(&g.tree.line(line[2]).unwrap()).is_err());
+        for n in line {
+            let told = Position::from_line(&g.engine_line(n).unwrap()).expect("the engine gets only legal lines");
+            assert_eq!(told.board_string(), g.position(n).board_string());
+            assert_eq!(told.to_play(), g.position(n).to_play());
+        }
+    }
+
+    fn record(sgf: &str) -> Game {
+        Game::restore(1, "g1".into(), Tree::parse(sgf.as_bytes()).unwrap(), Notebook::default(), HashMap::new(), &Settings::default()).unwrap()
+    }
+
+    #[test]
+    fn a_remark_between_two_moves_does_not_hide_what_the_next_one_cost() {
+        let settings = Settings { coach: sidestone_core::coach::CoachMode::Guided, ..Settings::default() };
+        let mut g = record("(;SZ[9]KM[6.5];B[ee];W[gc];C[a remark on its own];B[aa];W[cg];AB[dd];B[gg])");
+        let line = g.line(g.tip());
+        for (i, &n) in line.iter().enumerate() {
+            let score = if i >= 3 { -20.0 } else { 0.0 };
+            assert!(g.learn(n, says(9, Depth::Checked, score, "E5")));
+        }
+        let v = g.view(&settings, 1);
+        assert_eq!(v.line.iter().map(|m| m.verdict.is_some()).collect::<Vec<_>>(), [true, true, true, true, false], "after set-up stones the engine saw another board");
+        assert_eq!(v.line[2].verdict, Some(Verdict::Blunder));
+        assert!(g.next_moves(line[2]).contains(&line[3]), "the coach is told about the move behind the remark");
+        g.go(line[3]).unwrap();
+        assert_eq!(g.comment(line[3], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Blunder));
+        assert_eq!(g.review().moves.len(), 1);
+    }
+
+    #[test]
+    fn a_loss_just_over_the_limit_is_called_a_mistake_only_after_a_second_look() {
+        let settings = Settings::default();
+        for (more, verdict) in [(-7.0, Verdict::Mistake), (-3.0, Verdict::Slack)] {
+            let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
+            g.step(1);
+            let (start, own) = (g.line(g.tip())[0], g.current);
+            g.learn(own, says(9, Depth::Quick, 0.0, "E5"));
+            g.learn(start, says(9, Depth::Checked, 0.0, "E5"));
+            g.learn(own, says(9, Depth::Checked, -7.0, "E5"));
+            assert!(g.comment(own, &settings, ABLE).is_none() && g.facts_of(own).unwrap().verdict.is_none());
+            for node in [start, own] {
+                let job = g.next_in_front(ABLE).unwrap();
+                assert_eq!((job.node, job.visits), (node, Some(160)));
+                assert!(g.still_wanted(&job, true, ABLE));
+                g.learn_more(node, Analysis { visits: 160, ..says(9, Depth::Checked, if node == own { more } else { 0.0 }, "E5") });
+                assert!(!g.still_wanted(&job, false, ABLE));
+            }
+            assert_eq!(g.view(&settings, 1).line[0].verdict, Some(verdict));
+            assert!(g.next_in_front(ABLE).is_none());
+
+            g.library_id = Some("g1".into());
+            let plan = g.save_plan(true).unwrap();
+            let notebook = serde_json::from_value(serde_json::to_value(&plan.notebook).unwrap()).unwrap();
+            let analyses = plan.analyses.iter().map(|(n, a)| (*n, (**a).clone())).collect();
+            let mut back = Game::restore(2, "g1".into(), plan.tree.unwrap(), notebook, analyses, &settings).unwrap();
+            assert_eq!(back.view(&settings, 1).line[0].verdict, Some(verdict), "the second look is kept with the game");
+        }
+    }
+
+    #[test]
+    fn searches_of_different_length_are_not_compared() {
+        let mut settings = Settings::default();
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
+        let line = g.line(g.tip());
+        g.learn(line[0], says(9, Depth::Checked, 0.0, "E5"));
+        settings.engine.checked_visits = 200;
+        g.configure(&settings, false);
+        g.learn(line[1], Analysis { visits: 200, ..says(9, Depth::Checked, -20.0, "E5") });
+        assert_eq!(g.view(&settings, 1).line[0].verdict, None);
+        assert!(g.lacks(line[0], Depth::Checked), "the old search is made again");
+        g.learn(line[0], Analysis { visits: 200, ..says(9, Depth::Checked, 0.0, "E5") });
+        assert_eq!(g.view(&settings, 2).line[0].verdict, Some(Verdict::Blunder));
+    }
+
+    #[test]
+    fn a_file_made_of_set_up_stones_and_remarks_opens_fast_or_not_at_all() {
+        let from = std::time::Instant::now();
+        let many = |n: usize, node: &str| format!("(;SZ[19]{};B[aa])", node.repeat(n));
+        let mut g = record(&many(4000, ";AB[dd]AW[ee]"));
+        assert_eq!(g.view(&Settings::default(), 1).line_length, 1);
+        g.step(1);
+        assert_eq!(g.engine_line(g.current).unwrap().setup.len(), 2);
+        let too_many = Tree::parse(many(60_000, ";C[x]").as_bytes()).unwrap();
+        assert!(Game::restore(1, "g".into(), too_many, Notebook::default(), HashMap::new(), &Settings::default()).is_err());
+        assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+    }
+}

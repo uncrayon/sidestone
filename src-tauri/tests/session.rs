@@ -1,0 +1,287 @@
+//! The whole app without its window, against a real KataGo. Set SIDESTONE_KATAGO to the program
+//! and SIDESTONE_NETS to a folder with the three networks; without them these tests say so and pass.
+use serde_json::{Value, json};
+use sidestone_core::coach::{CoachMode, HintStep};
+use sidestone_core::types::{Color, Depth, Rules, Verdict};
+use sidestone_lib::session::{App, Emit, NewGame};
+use sidestone_lib::{AnswerStatus, GameView, ThreadEntry};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const SHUSAKU: &str = include_str!("../../crates/library/fixtures/shusaku-gennan-1846-09-11.sgf");
+const SHUSAKU_2: &str = include_str!("../../crates/library/fixtures/shusaku-gennan-1846-09.sgf");
+
+/// One at a time: each test uses the whole processor.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+type Events = Arc<Mutex<Vec<(String, Value)>>>;
+
+struct Bench { app: Arc<App>, dir: PathBuf, events: Events, _turn: tokio::sync::MutexGuard<'static, ()> }
+
+impl Drop for Bench { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+
+fn start(dir: &std::path::Path) -> (Arc<App>, Events) {
+    let events = Arc::new(Mutex::new(vec![]));
+    let log = events.clone();
+    let emit: Emit = Box::new(move |name, payload| log.lock().unwrap().push((name.to_string(), payload)));
+    let app = App::new(&dir.join("config"), &dir.join("data"), emit);
+    tokio::spawn(app.clone().run());
+    (app, events)
+}
+
+async fn bench(name: &str) -> Option<Bench> {
+    let (Some(exe), Some(nets)) = (std::env::var_os("SIDESTONE_KATAGO"), std::env::var_os("SIDESTONE_NETS").map(PathBuf::from)) else {
+        println!("{name}: skipped, set SIDESTONE_KATAGO and SIDESTONE_NETS to run it");
+        return None;
+    };
+    let _turn = TURN.lock().await;
+    let dir = std::env::temp_dir().join(format!("sidestone session {name} {}", std::process::id()));
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    let settings = json!({ "engine": {
+        "path": exe.to_string_lossy(),
+        "quickNetwork": nets.join("kata1-b6c96-s175395328-d26788732.txt.gz"),
+        "strongNetwork": nets.join("kata1-b18c384nbt-s9996604416-d4316597426.bin.gz"),
+        "humanNetwork": nets.join("b18c384nbt-humanv0.bin.gz"),
+    } });
+    std::fs::write(dir.join("config/settings.json"), settings.to_string()).unwrap();
+    let (app, events) = start(&dir);
+    Some(Bench { app, dir, events, _turn })
+}
+
+/// Looks at the game until `ready` finds what it waits for.
+async fn wait<T>(app: &App, seconds: u64, what: &str, ready: impl Fn(&GameView) -> Option<T>) -> T {
+    let from = Instant::now();
+    loop {
+        let view = app.current().expect("a game is open");
+        if let Some(found) = ready(&view) {
+            println!("{what}: {:.1} s", from.elapsed().as_secs_f64());
+            return found;
+        }
+        assert!(from.elapsed() < Duration::from_secs(seconds), "{what}: not after {seconds} s. The game is at move {} of {}, thinking {}, problem {:?}", view.move_number, view.line_length, view.thinking, view.problem);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn game(size: u8, rank: &str) -> NewGame {
+    NewGame { size, you: "black".into(), opponent_rank: rank.into(), handicap: 0, komi: 6.5, rules: Rules::Japanese, coach: CoachMode::Mistakes }
+}
+
+/// A model that first tries a move with a tool, then answers with one sentence the board supports,
+/// one that uses the tool's result, a false one and general advice. Returns its address and the requests.
+async fn model() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut data = vec![];
+            let body = loop {
+                let mut buf = [0; 16384];
+                let got = s.read(&mut buf).await.unwrap();
+                data.extend_from_slice(&buf[..got]);
+                let text = String::from_utf8_lossy(&data).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let len: usize = head.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length: ").map(str::to_string)).map_or(0, |l| l.parse().unwrap());
+                if body.len() >= len { break serde_json::from_str::<Value>(body).unwrap_or_default() }
+            };
+            let looked = body["messages"].as_array().and_then(|m| m.iter().find(|m| m["role"] == "tool"));
+            let deltas = match looked {
+                None => vec![json!({ "tool_calls": [{ "index": 0, "id": "a", "function": { "name": "look_at", "arguments": r#"{"moves":["C3"]}"# } }] })],
+                Some(result) => {
+                    let found: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+                    let after = found["engine"]["scoreAfter"].as_f64().unwrap();
+                    let score = format!("{}+{:.1}", if after > 0.0 { "B" } else { "W" }, after.abs());
+                    let text = format!("[[C3]] is on the board. After it the score is {score}. Your stones at [[H8]] lose 77 points. Strong shape comes first. [[model]]");
+                    text.split_inclusive(' ').map(|w| json!({ "content": w })).collect()
+                }
+            };
+            log.lock().unwrap().push(body);
+            let events: String = deltas.iter().map(|d| format!("data: {}\n\n", json!({ "choices": [{ "delta": d }] }))).collect();
+            s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{events}data: [DONE]\n\n").as_bytes()).await.unwrap();
+            s.shutdown().await.unwrap();
+        }
+    });
+    (url, seen)
+}
+
+/// Needs no engine: this is what a new computer does with a game from an older one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opponent_who_cannot_move_waits_and_a_game_that_cannot_be_saved_stays_open() {
+    let _turn = TURN.lock().await;
+    let dir = std::env::temp_dir().join(format!("sidestone session alone {}", std::process::id()));
+    let (app, events) = start(&dir);
+    let library = app.library().await.unwrap();
+    let tree = sidestone_core::sgf::Tree::parse(b"(;SZ[9]PB[Sidestone]PW[You];B[ee])").unwrap();
+    let id = library.save(None, &tree).unwrap();
+    let notes = json!({ "player": { "you": "white", "rank": "10k" } });
+    library.set_sidecar(&id, &sidestone_library::Sidecar { thread: notes, analyses: Value::Null }).unwrap();
+    app.open_game(id).await.unwrap();
+    // The folder of the games is gone, as on a disk that was pulled out.
+    std::fs::rename(dir.join("data/library/games"), dir.join("away")).unwrap();
+    std::fs::write(dir.join("data/library/games"), "").unwrap();
+    app.play("C3").unwrap();
+    wait(&app, 10, "the reason why nobody answers", |v| v.problem.clone()).await;
+    events.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let count = |name: &str| events.lock().unwrap().iter().filter(|(n, _)| n == name).count();
+    assert!(count("game://changed") < 5, "{} changes while nothing happens", count("game://changed"));
+    assert_eq!(count("save://failed"), 1);
+
+    let e = app.new_game(game(9, "10k")).await.unwrap_err();
+    assert!(e.starts_with("The open game could not be saved"), "{e}");
+    assert_eq!(app.current().unwrap().move_number, 2);
+    std::fs::remove_file(dir.join("data/library/games")).unwrap();
+    std::fs::rename(dir.join("away"), dir.join("data/library/games")).unwrap();
+    app.close().await;
+    let kept = library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap();
+    assert_eq!(kept.games[0].moves, 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_with_a_blunder_a_question_and_a_restart() {
+    let Some(b) = bench("play").await else { return };
+    let app = &b.app;
+    app.new_game(game(9, "5k")).await.unwrap();
+    app.play("E5").unwrap();
+    assert!(app.play("C3").is_err(), "the opponent is to move");
+    wait(app, 60, "the opponent's reply", |v| (v.move_number == 2 && !v.thinking).then_some(())).await;
+    app.play("A1").unwrap();
+    let title = wait(app, 60, "the alarm", |v| {
+        v.thread.iter().find_map(|e| match e {
+            ThreadEntry::Note { note, can_take_back: true, move_number: 3, .. } if note.verdict >= Some(Verdict::Mistake) => Some(note.title.clone()),
+            _ => None,
+        })
+    }).await;
+    assert_eq!(title, "You played A1");
+    wait(app, 30, "the reply to the blunder", |v| (v.move_number == 4).then_some(())).await;
+    let better = app.show_better(3).unwrap();
+    assert!(better.point.is_some_and(|p| p != "A1"));
+
+    let v = app.undo().unwrap();
+    assert_eq!((v.move_number, v.line_length, v.thread.len(), v.to_play), (2, 2, 0, Color::Black));
+    // Whatever was still being worked out about the removed moves stays out.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let v = app.current().unwrap();
+    assert_eq!((v.line_length, v.thread.len()), (2, 0));
+
+    let hints = [app.hint(HintStep::Area).await.unwrap(), app.hint(HintStep::Idea).await.unwrap(), app.hint(HintStep::Move).await.unwrap()];
+    assert!(hints[0].point.is_none() && hints[1].point.is_none() && !hints[0].text.contains("quick look"));
+    let point = hints[2].point.clone().unwrap();
+    assert!(!hints[0].text.contains(&point) && !hints[1].text.contains(&point), "{hints:?}");
+
+    let (url, requests) = model().await;
+    let mut settings = app.settings.get();
+    settings.ai.provider = "local".into();
+    settings.ai.model = Some("m".into());
+    settings.ai.local_url = Some(url);
+    app.change_settings(settings).await.unwrap();
+    let id = app.ask("What about the corner?".into()).unwrap();
+    assert!(app.ask("And this?".into()).is_err(), "one answer at a time");
+    let (text, dropped, sources) = wait(app, 60, "the answer", |v| {
+        v.thread.iter().find_map(|e| match e {
+            ThreadEntry::Answer { id: i, status, text, dropped, sources, error, .. } if *i == id && *status != AnswerStatus::Streaming => {
+                assert_eq!((status, error), (&AnswerStatus::Done, &None));
+                Some((text.clone(), *dropped, sources.clone()))
+            }
+            _ => None,
+        })
+    }).await;
+    println!("{text}");
+    assert!(text.starts_with("[[C3]] is on the board. After it the score is ") && text.ends_with(". Strong shape comes first. [[model]]"), "{text}");
+    assert!(!text.contains("H8") && dropped == 1);
+    assert!(sources[0].label.starts_with("KataGo · ") && sources[1].label == "Read from the board");
+    for (name, payload) in b.events.lock().unwrap().iter().filter(|(n, _)| n == "chat://delta") {
+        assert!(!payload["text"].as_str().unwrap().contains("H8"), "{name} showed an unchecked sentence");
+    }
+    assert!(requests.lock().unwrap()[0].to_string().contains("What about the corner?"));
+
+    // Closed and started again, with the game taken from the library.
+    let before = app.current().unwrap();
+    app.close().await;
+    let (again, _) = start(&b.dir);
+    let library = again.library().await.unwrap();
+    let games = library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap();
+    assert_eq!((games.total, games.games[0].moves, games.games[0].analysed), (1, 2, true));
+    let v = again.open_game(games.games[0].id.clone()).await.unwrap();
+    assert_eq!((&v.board, v.you, v.ended, v.thread.len()), (&before.board, before.you, false, before.thread.len()));
+    assert_eq!(v.analysis.unwrap().depth, Depth::Checked);
+    again.play("G3").unwrap();
+    wait(&again, 60, "the reply after the restart", |v| (v.move_number == 4).then_some(())).await;
+    again.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_is_analysed_behind_the_reader_and_only_while_it_is_open() {
+    let Some(b) = bench("record").await else { return };
+    let app = &b.app;
+    let files: Vec<PathBuf> = [("one.sgf", SHUSAKU), ("two.sgf", SHUSAKU_2)].iter().map(|(name, text)| {
+        let path = b.dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }).collect();
+    let library = app.library().await.unwrap();
+    let ids = sidestone_library::import::import(&library, &files).unwrap().ids;
+    let first = app.open_game(ids[0].clone()).await.unwrap();
+    assert_eq!((first.move_number, first.you, first.ended), (0, None, true));
+    let total = first.line_length;
+    assert!(total > 300);
+    wait(app, 90, "the graph of the whole game", |v| v.line.iter().all(|m| m.score_after.is_some()).then_some(())).await;
+    // Reading on does not stop the work, and the board in front comes first.
+    app.step(126).unwrap();
+    let v = app.step(1).unwrap();
+    assert_eq!((v.move_number, v.last_move.as_deref()), (127, Some("K11")));
+    wait(app, 60, "the check of move 127", |v| v.line[126].verdict).await;
+    wait(app, 60, "checks of the moves after it", |v| v.line[127].verdict.and(v.line[128].verdict)).await;
+    // A move that was tried is a variation, and the opponent does not answer it.
+    app.step(-1).unwrap();
+    let v = app.play("A1").unwrap();
+    assert!(v.variation && !v.thinking && v.line_length == 127);
+    assert_eq!(app.main_line().unwrap().line_length, total);
+    let review = app.review().await.unwrap();
+    assert!(review.analysed >= 3 && review.analysed < review.total && review.total == total, "{} of {}", review.analysed, review.total);
+
+    let second = app.open_game(ids[1].clone()).await.unwrap();
+    b.events.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let strays = b.events.lock().unwrap().iter().filter(|(n, v)| n == "game://changed" && v["id"] != json!(second.id)).count();
+    assert_eq!(strays, 0, "nothing more is heard of the first game");
+    // The first one kept what was found out.
+    let back = app.open_game(ids[0].clone()).await.unwrap();
+    assert!(back.line[126].verdict.is_some() && back.line.iter().all(|m| m.score_after.is_some()));
+    app.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_passes_end_the_game_and_it_is_counted() {
+    let Some(b) = bench("count").await else { return };
+    let app = &b.app;
+    // Black holds the left side and White the right one, with nothing left to play.
+    let stones = |x: &str| ('1'..='9').map(|y| format!("{x}{y}")).collect::<Vec<_>>();
+    let mut moves = stones("D").into_iter().zip(stones("F")).flat_map(|(b, w)| [b, w]).collect::<Vec<_>>();
+    moves.extend(stones("E").into_iter().step_by(2));
+    let sgf: String = moves.iter().enumerate().map(|(i, p)| {
+        let row = b'a' + (b'9' - p.as_bytes()[1]);
+        let c = ["B", "W"][i % 2];
+        format!(";{c}[{}{}]", p[..1].to_lowercase(), row as char)
+    }).collect();
+    let library = app.library().await.unwrap();
+    let tree = sidestone_core::sgf::Tree::parse(format!("(;SZ[9]KM[6.5]RU[Japanese]{sgf})").as_bytes()).unwrap();
+    let id = library.save(None, &tree).unwrap();
+    let player = json!({ "player": { "you": "white", "rank": "5k" }, "ended": false, "mainEnd": null, "entries": [] });
+    library.set_sidecar(&id, &sidestone_library::Sidecar { thread: player, analyses: json!({}) }).unwrap();
+    let v = app.open_game(id).await.unwrap();
+    assert_eq!((v.ended, v.to_play), (false, Color::White));
+    app.play("pass").unwrap();
+    let result = wait(app, 90, "the count", |v| v.result.clone().filter(|_| v.ended)).await;
+    println!("{result}");
+    assert!(result.starts_with("W+"), "even territory, and White has the komi: {result}");
+    let v = app.current().unwrap();
+    assert!(v.thread.iter().any(|e| matches!(e, ThreadEntry::Note { note, .. } if note.title == "The game is over")));
+    assert!(app.undo().is_err());
+    app.close().await;
+}
