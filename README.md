@@ -31,9 +31,9 @@ It is made for people who play a little, or who are coming back to the game. The
 
 ## What it does not do yet
 
-- **No signed releases.** There is no installer yet that macOS or Windows will open without a warning. For now, run it
-  from source.
-- **Not tested on Windows or macOS.** It has only been used on Linux. The code is meant for all three.
+- **Not signed for Windows.** Windows warns you before it opens the installer. The Mac app is signed and notarized.
+- **Hardly tested on Windows and macOS.** The automated tests pass there, but so far it has only been used on Linux.
+- **No updates by itself.** Look at the releases page for a newer version.
 - **No live mode.** Following a game while it is played is only an idea. The app refuses games that are still being
   played on OGS, because help from an engine during a game is cheating.
 - **The interface is in English only.** You can ask the model in another language, but then its answer is checked less:
@@ -117,6 +117,16 @@ files on your computer, and KataGo runs there too. These are the times when some
 Every server also sees your internet address, as with any website. Requests to game sites carry only the app's name and
 version. Comments in game files are never sent to a model. A local model keeps everything on your computer.
 
+## Install
+
+Download the file for your computer from [Releases](https://github.com/uncrayon/sidestone/releases):
+
+- **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. Then run
+  `brew install katago`, because KataGo has no official Mac download.
+- **Windows**: the `-setup.exe`. Windows may say that it protected your PC, because the app is not signed there yet. Choose
+  "More info", then "Run anyway".
+- **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`.
+
 ## Run it from source
 
 You need:
@@ -149,11 +159,8 @@ npm run tauri dev
 
 The first build takes several minutes. `npm run tauri build` makes an installer for your own system.
 
-### If you open an unsigned build
-
-Builds are not signed or notarized, so your system will warn you. Only go on if you built the file yourself or trust
-where it came from. On macOS, try to open it once, then choose "Open Anyway" in System Settings, Privacy & Security. On
-Windows, choose "More info", then "Run anyway". We have not tried either yet.
+A Mac app you build yourself is not notarized. If macOS refuses to open it, choose "Open Anyway" in System Settings,
+Privacy & Security.
 
 ## Tests
 
