@@ -1,0 +1,69 @@
+// Mirrors crates/core/src/types.rs and src-tauri/src/session.rs. Points are GTP text; scores are Black's.
+export type Color = "black" | "white";
+export type Rules = "japanese" | "korean" | "chinese" | "aga" | "newZealand" | "trompTaylor";
+export type Depth = "quick" | "checked";
+export type Phase = "opening" | "middle" | "endgame" | "finished";
+export type Verdict = "best" | "good" | "slack" | "mistake" | "blunder";
+export type SourceKind = "engine" | "board" | "record" | "model";
+export interface Source { kind: SourceKind; label: string }
+export interface Candidate { point: string; visits: number; winrate: number; score: number; loss: number; pv: string[] }
+export interface Analysis { depth: Depth; network: string; visits: number; winrate: number; score: number; scoreStdev: number; candidates: Candidate[]; ownership: number[]; ownershipStdev: number[] }
+export interface Area { label: string; name: string; center: string; radius: number; text: string; value: number }
+export interface GroupFact { color: Color; stones: string[]; liberties: string[]; status: "atari" | "weak" | "settled" | "dead"; text: string }
+export interface PositionFacts { moveNumber: number; toPlay: Color; phase: Phase; phaseText: string; depth: Depth | null; score: number | null; winrate: number | null; blackPoints: number | null; whitePoints: number | null; opportunities: Area[]; groups: GroupFact[] }
+export interface Note { moveNumber: number; verdict: Verdict | null; title: string; text: string; sources: Source[] }
+export interface GameInfo { black: string; white: string; blackRank: string; whiteRank: string; date: string; event: string; place: string; result: string; rules: Rules; komi: number; size: number; handicap: number; assumed: string[]; extra: Record<string, string> }
+
+// --- the open game ---
+export type GameKind = "play" | "record";
+export interface MoveItem { node: number; number: number; color: Color; point: string; verdict: Verdict | null; loss: number | null; scoreAfter: number | null; key: boolean }
+export type ThreadEntry =
+  | { id: string; kind: "note"; moveNumber: number; note: Note; canTakeBack: boolean }
+  | { id: string; kind: "question"; moveNumber: number; text: string }
+  | { id: string; kind: "answer"; moveNumber: number; text: string; sources: Source[]; model: string; status: "streaming" | "done" | "stopped" | "failed"; error: string | null; dropped: number };
+export interface GameView {
+  id: string; kind: GameKind; saved: boolean; info: GameInfo;
+  /** Which side the person plays; null when watching a record. */
+  you: Color | null; opponent: string | null;
+  node: number; moveNumber: number; lineLength: number;
+  /** Row by row from the top left: ".", "X" (Black), "O" (White). */
+  board: string; toPlay: Color; lastMove: string | null; koPoint: string | null;
+  captures: { black: number; white: number };
+  line: MoveItem[];
+  /** True when the current node is off the record's main line. */
+  variation: boolean;
+  analysis: Analysis | null; facts: PositionFacts | null;
+  thinking: boolean; ended: boolean; result: string | null;
+  thread: ThreadEntry[];
+}
+export interface NewGame { size: 9 | 13 | 19; you: Color | "random"; opponentRank: string /* "10k", "1d", "max" */; handicap: number; komi: number; rules: Rules; coach: CoachMode }
+export type CoachMode = "quiet" | "mistakes" | "guided";
+export type HintStep = "area" | "idea" | "move";
+export interface Hint { step: HintStep; text: string; area: Area | null; point: string | null; pv: string[]; sources: Source[] }
+export interface Review { headline: string; moves: { moveNumber: number; note: Note; board: string }[]; phases: { phase: Phase; from: number; to: number; lost: number }[]; practise: { title: string; text: string } | null; analysed: number; total: number }
+
+// --- library ---
+export type Shelf = "local" | "downloaded";
+export interface LibraryGame { id: string; shelf: Shelf; info: GameInfo; moves: number; added: string; collection: string | null; /** Position after 60 moves or the last. */ thumb: string; analysed: boolean }
+export interface LibraryQuery { shelf: Shelf | null; text: string; collection: string | null; size: number | null; offset: number; limit: number }
+export interface LibraryPage { total: number; games: LibraryGame[]; collections: { name: string; count: number }[] }
+export interface Pack { id: string; name: string; text: string; bytes: number; games: number | null; installed: boolean; source: string; terms: string }
+export interface OgsPlayer { id: number; name: string; rank: string; professional: boolean }
+export interface OgsGame { id: number; black: string; white: string; blackRank: string; whiteRank: string; date: string; size: number; handicap: number; result: string; inLibrary: boolean }
+
+// --- settings ---
+export interface Layers { territory: boolean; opportunities: boolean; danger: boolean; bestMoves: boolean; mistakes: boolean; moveNumbers: boolean; coordinates: boolean }
+export interface Settings {
+  theme: "system" | "dark" | "light"; coach: CoachMode;
+  /** Points a move must lose before the coach stops you. */
+  mistakePoints: number; blunderPoints: number;
+  offerTakeBack: boolean; layers: Layers; layersWhilePlaying: "hint" | "always";
+  phaseNotices: boolean; pauseWhileTyping: boolean; replaySeconds: number; stopAtKeyMoves: boolean;
+  level: string /* your rank, "12k": sets how much the coach explains */;
+  engine: { path: string | null; config: string | null; quickNetwork: string | null; strongNetwork: string | null; humanNetwork: string | null; checkedVisits: number; threads: number };
+  ai: { provider: string; model: string | null; explainNotes: boolean };
+}
+export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null }
+export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[] }
+export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[] }
+export interface DownloadProgress { id: string; done: number; total: number | null; state: "running" | "done" | "failed" | "cancelled"; error: string | null }

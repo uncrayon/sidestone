@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/engine", "crates/library", "crates/ai", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/uncrayon/sidestone"
+
+[workspace.dependencies]
+sidestone-core = { path = "crates/core" }
+sidestone-engine = { path = "crates/engine" }
+sidestone-library = { path = "crates/library" }
+sidestone-ai = { path = "crates/ai" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["process", "io-util", "time", "sync", "macros", "rt-multi-thread", "net", "fs"] }
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "http2", "charset"] }
+sha2 = "0.11"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
