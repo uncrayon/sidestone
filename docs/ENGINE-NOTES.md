@@ -1,0 +1,16 @@
+# What we measured about the engine
+
+Each point was tested with KataGo 1.19.0 before or during the build. Code that breaks one is a bug.
+
+- **Send `initialPlayer` always.** With no moves, KataGo assumes Black, or White when handicap stones are set. Leaving it out made the first move of one game look 10.8 points wrong.
+- **Keep three kinds of query apart.** Position analysis keeps `ignorePreRootHistory=true` (the default). Only the human-like policy query uses `false`; using it for analysis doubled the error in points lost.
+- **Loss is the score before minus the score after**, both from the same network, rules, komi and visits. The played move is often missing from the parent's candidates. `focusMoves` (works in 1.19.0, ignored without a word in 1.16.4) gives it an entry.
+- **Noise.** Two runs at 100 visits differ by about 0.3 points (median) and 1.1 (one in ten). Under about 1.5 points, call a move fine. A lost win rate in a decided game says little: judge by points.
+- **Human profiles run from `rank_20k` to `rank_9d`.** `rank_25k` is an error. Clamp.
+- **Endgame.** The cost of a pass alone is too spiky to find it, above all on 9x9 and 13x13. Settled area is the main signal. A neutral point is worth about a point under Chinese rules and nothing under Japanese.
+- **File names matter.** KataGo tells `.txt.gz` from `.bin.gz` by the name. Keep the original name, and do not test a file under a `.part` name.
+- **Linux builds are AppImages.** Unpack once with `--appimage-extract` at install and start the program inside. If the launcher is used with `APPIMAGE_EXTRACT_AND_RUN=1`, killing it leaves KataGo running.
+- **Stopping.** Close stdin, wait, then kill the whole process group.
+- **After an install, run `katago version`** and show a clear message if it fails. Linux needs glibc 2.34 and OpenSSL 3. There is no official build for macOS or ARM.
+- **Claim check.** Phrases that a plain number check missed: "nine points", "a 9-point loss", "Points lost: 9", "White is ahead by 20", "This group will die". "3-3 point" and "4-4 point" are normal terms and must survive.
+- **Licences.** KataGo's and its networks' MIT-style notices belong in the app's third-party notices.
