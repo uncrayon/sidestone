@@ -76,7 +76,7 @@ pub struct AiProvider {
     pub name: String,
     /// "plan" or "key"
     pub kind: String,
-    /// "ready", "missing", "signedOut" or "noKey"
+    /// "ready", "missing", "tooOld", "signedOut" or "noKey"
     pub state: String,
     pub detail: Option<String>,
     pub models: Vec<ModelName>,

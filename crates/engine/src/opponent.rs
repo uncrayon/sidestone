@@ -78,14 +78,26 @@ impl Engine {
         let (action, label) = match level {
             Level::Rank(rank) => (self.like_a_person(line, &board, rank).await?, format!("Human network, {rank}")),
             Level::Max => {
-                let (depth, name) = if self.strong_runs() { (Depth::Checked, "strong") } else { (Depth::Quick, "quick") };
-                let visits = self.checked_visits().max(if depth == Depth::Quick { 200 } else { 0 });
-                let a = self.analyse_with(line, Ask { depth, priority: Priority::Current, visits: Some(visits) }, |_| {}).await?;
+                let visits = self.checked_visits();
+                let a = self.with_best_network(line, visits, visits.max(200)).await?;
+                let name = if a.depth == Depth::Checked { "strong" } else { "quick" };
                 let best = a.candidates.first().map_or("pass", |c| c.point.as_str()).to_string();
                 (self.settle(line, &board, best, a.winrate, a.score).await?, format!("Engine, {name} network"))
             }
         };
         Ok(Choice { action, label })
+    }
+
+    /// Asks the strong network, or the quick one where the strong one is missing or fails.
+    async fn with_best_network(&self, line: &Line, strong: u32, quick: u32) -> Result<Analysis> {
+        let ask = |depth, visits| self.analyse_with(line, Ask { depth, priority: Priority::Current, visits: Some(visits) }, |_| {});
+        if self.strong_runs() {
+            match ask(Depth::Checked, strong).await {
+                Err(Error::Failed(_)) => {}
+                answer => return answer,
+            }
+        }
+        ask(Depth::Quick, quick).await
     }
 
     async fn like_a_person(&self, line: &Line, board: &Position, rank: &str) -> Result<Action> {
@@ -146,8 +158,7 @@ impl Engine {
         while end > 0 && line.moves[end - 1].point.eq_ignore_ascii_case("pass") { end -= 1; }
         let line = cut(line, end);
         let board = Position::from_line(&line).map_err(|e| Error::Position(e.to_string()))?;
-        let depth = if self.strong_runs() { Depth::Checked } else { Depth::Quick };
-        let a = self.analyse_with(&line, Ask { depth, priority: Priority::Current, visits: Some(JUDGE_VISITS) }, |_| {}).await?;
+        let a = self.with_best_network(&line, JUDGE_VISITS, JUDGE_VISITS).await?;
         count(&line, &board, &a)
     }
 }

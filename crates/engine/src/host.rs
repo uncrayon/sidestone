@@ -102,10 +102,13 @@ pub(crate) struct Inner {
     data: PathBuf,
     assets: Assets,
     settings: Mutex<EngineSettings>,
-    about: Mutex<Option<(PathBuf, About)>>,
+    /// What the program said about itself, or why it does not run.
+    about: Mutex<Option<(PathBuf, Result<About, String>)>>,
     seats: [tokio::sync::Mutex<Seat>; 3],
     news: Mutex<[News; 3]>,
     status: watch::Sender<EngineStatus>,
+    /// One picture at a time, so that an older one is never told after a newer one.
+    publishing: Mutex<()>,
     downloads: Mutex<HashMap<String, Cancel>>,
     pub(crate) desk: analysis::Desk,
 }
@@ -120,7 +123,7 @@ impl Engine {
         let assets = Assets::new(app_data);
         let blank = EngineStatus { state: EngineState::Missing, version: None, backend: None, message: None, assets: vec![], checked_available: false, human_available: false };
         let inner = Inner {
-            data: app_data.to_path_buf(), assets, settings: Mutex::new(settings), about: Mutex::default(), seats: Default::default(),
+            data: app_data.to_path_buf(), assets, settings: Mutex::new(settings), about: Mutex::default(), publishing: Mutex::default(), seats: Default::default(),
             news: Default::default(), status: watch::channel(blank).0, downloads: Mutex::default(), desk: Default::default(),
         };
         inner.publish();
@@ -226,20 +229,25 @@ impl Inner {
 
     async fn about(&self) -> Result<About> {
         let program = self.assets.program(self.settings.lock().unwrap().path.as_deref())?;
-        if let Some((exe, about)) = &*self.about.lock().unwrap() && *exe == program.exe { return Ok(about.clone()); }
-        let about = probe(&program).await?;
+        if let Some((exe, about)) = &*self.about.lock().unwrap() && *exe == program.exe { return about.clone().map_err(Error::Failed); }
+        let about = probe(&program).await.map_err(|e| e.to_string());
         *self.about.lock().unwrap() = Some((program.exe, about.clone()));
-        Ok(about)
+        if about.is_err() { self.publish(); }
+        about.map_err(Error::Failed)
     }
 
     fn publish(&self) {
+        let _one = self.publishing.lock().unwrap();
         let quick = self.network(Role::Quick);
         let program = self.assets.program(self.settings.lock().unwrap().path.as_deref());
+        let about = self.about.lock().unwrap().clone().filter(|(exe, _)| program.as_ref().is_ok_and(|p| p.exe == *exe)).map(|(_, a)| a);
         let news = self.news.lock().unwrap();
         let failed = |slot: Slot| news[slot as usize].failed.clone();
         let find = |f: &dyn Fn(&News) -> Option<String>| news.iter().find_map(f);
         let (state, message) = if let Err(e) = program.and(quick) {
             (EngineState::Missing, Some(e.to_string()))
+        } else if let Some(Err(m)) = &about {
+            (EngineState::Failed, Some(m.clone()))
         } else if let Some(m) = failed(Slot::Quick) {
             (EngineState::Failed, Some(m))
         } else if let Some(m) = find(&|n| if let Some(Stage::Tuning(t)) = &n.stage { Some(t.clone()) } else { None }) {
@@ -253,7 +261,7 @@ impl Inner {
         };
         let runs = [Slot::Strong, Slot::Human].map(|s| failed(s).is_none());
         drop(news);
-        let about = self.about.lock().unwrap().clone().map(|(_, a)| a);
+        let about = about.and_then(Result::ok);
         let new = EngineStatus {
             state, message, version: about.as_ref().map(|a| a.version.clone()), backend: about.map(|a| a.backend), assets: self.assets.list(),
             checked_available: runs[0] && self.network(Role::Strong).is_ok(), human_available: runs[1] && self.network(Role::Human).is_ok(),

@@ -106,12 +106,16 @@ const NESTED_VARS: &[&str] = &[
     "CLAUDE_CODE_MESSAGING_TOKEN",
 ];
 
+/// Keys that would take the place of the person's plan, and be billed. Sidestone says that these
+/// apps use the plan. A key for Sidestone goes in its settings.
+const KEY_VARS: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"];
+
 pub fn command(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
     if let Some(path) = child_path(bin) {
         cmd.env("PATH", path);
     }
-    for v in NESTED_VARS {
+    for v in NESTED_VARS.iter().chain(KEY_VARS) {
         cmd.env_remove(v);
     }
     cmd.kill_on_drop(true);
@@ -250,6 +254,15 @@ mod tests {
     fn alive(pid: i32) -> bool {
         // A killed process nobody waited for yet still has a number: its state is Z.
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z"))
+    }
+
+    /// A key in the environment would be billed instead of the plan.
+    #[test]
+    fn keys_in_the_environment_stay_out() {
+        let cmd = command(Path::new("/bin/sh"));
+        for key in KEY_VARS {
+            assert!(cmd.as_std().get_envs().any(|(k, v)| k == *key && v.is_none()), "{key}");
+        }
     }
 
     /// Stopping an answer must also end what the model's app started, such as `node` behind

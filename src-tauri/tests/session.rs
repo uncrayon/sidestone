@@ -143,6 +143,65 @@ async fn an_opponent_who_cannot_move_waits_and_a_game_that_cannot_be_saved_stays
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Two models: the first never answers. Both count how often they are asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_waits_goes_to_the_model_chosen_now_or_to_none() {
+    let _turn = TURN.lock().await;
+    let dir = std::env::temp_dir().join(format!("sidestone session wording {}", std::process::id()));
+    let (app, _) = start(&dir);
+    async fn address(answers: bool) -> (String, Arc<Mutex<u32>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            let mut open = vec![];
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 16384];
+                let _ = s.read(&mut buf).await;
+                *count.lock().unwrap() += 1;
+                if answers { let _ = s.write_all(b"HTTP/1.1 500 no\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await; } else { open.push(s) }
+            }
+        });
+        (url, asked)
+    }
+    let ((old, old_asked), (new, new_asked)) = (address(false).await, address(true).await);
+    let choose = |url: &str| {
+        let mut s = app.settings.get();
+        s.coach = CoachMode::Guided;
+        (s.ai.provider, s.ai.model, s.ai.local_url) = ("local".into(), Some("m".into()), Some(url.into()));
+        s
+    };
+    app.change_settings(choose(&old)).await.unwrap();
+    // Two blunders of a record that was checked before.
+    let library = app.library().await.unwrap();
+    let id = library.save(None, &sidestone_core::sgf::Tree::parse(b"(;SZ[9]KM[6.5];B[aa];W[ia];B[ee])").unwrap()).unwrap();
+    let at = |score: f64| json!({ "depth": "checked", "network": "n", "visits": 40, "winrate": 0.5, "score": score, "scoreStdev": 1.0, "ownership": vec![0.0; 81], "ownershipStdev": [],
+        "candidates": [{ "point": "E5", "visits": 20, "winrate": 0.5, "score": score, "loss": 0.0, "pv": ["E5"] }] });
+    let analyses = json!({ "0": at(0.0), "1": at(-30.0), "2": at(0.0), "3": at(0.0) });
+    library.set_sidecar(&id, &sidestone_library::Sidecar { thread: json!({}), analyses }).unwrap();
+    app.open_game(id).await.unwrap();
+    app.step(1).unwrap();
+    let until = async |count: &Arc<Mutex<u32>>, n: u32| {
+        for _ in 0..200 {
+            if *count.lock().unwrap() >= n { return }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("asked {} times, not {n}", count.lock().unwrap());
+    };
+    until(&old_asked, 1).await;
+    let v = app.step(1).unwrap();
+    assert_eq!(v.thread.len(), 2, "{:?}", v.thread);
+    app.change_settings(choose(&new)).await.unwrap();
+    // The first note gives up after 25 seconds, and then the second one has its turn.
+    tokio::time::sleep(Duration::from_secs(25)).await;
+    until(&new_asked, 1).await;
+    assert_eq!(*old_asked.lock().unwrap(), 1);
+    app.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_game_with_a_blunder_a_question_and_a_restart() {
     let Some(b) = bench("play").await else { return };

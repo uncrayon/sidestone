@@ -4,9 +4,9 @@
 use crate::game::name;
 use crate::session::App;
 use serde_json::{Value, json};
-use sidestone_ai::{ToolCall, ToolFuture, ToolHost, position_json};
+use sidestone_ai::{RecentMove, ToolCall, ToolFuture, ToolHost, position_json};
 use sidestone_core::board::{Point, Position, parse_move};
-use sidestone_core::check::{Checked, Known, Numbers, check, check_partial};
+use sidestone_core::check::{Checked, Known, Loss, Proof, check, check_partial};
 use sidestone_core::groups::group_facts;
 use sidestone_core::ladder::{self, Ladder};
 use sidestone_core::motifs::motifs;
@@ -24,7 +24,7 @@ const REPLY: usize = 6;
 pub struct Evidence {
     size: u8,
     points: HashSet<String>,
-    numbers: Numbers,
+    proof: Proof,
     engine: Option<String>,
     board: bool,
 }
@@ -36,9 +36,9 @@ impl Evidence {
 
     /// Takes in the points of the board a person names. The numbers in a question prove nothing.
     pub fn mention(&mut self, text: &str) {
-        let known = self.numbers.amounts.len();
+        let known = self.proof.amounts.len();
         self.text(text);
-        self.numbers.amounts.truncate(known);
+        self.proof.amounts.truncate(known);
     }
 
     /// Takes in every point and every "9 points" in a text, or in the text of a JSON value.
@@ -51,29 +51,50 @@ impl Evidence {
             if words.get(i + 1).is_some_and(|next| next.starts_with("point"))
                 && let Ok(n) = word.parse::<f64>()
             {
-                self.numbers.amounts.push(n);
+                self.proof.amounts.push(n);
             }
         }
     }
 
     pub fn position(&mut self, f: &PositionFacts) {
-        self.numbers.add_position(f);
+        self.proof.add_position(f);
         self.text(&position_json(f).to_string());
     }
 
-    pub fn played(&mut self, m: &MoveFacts) {
-        self.numbers.add_move(m);
+    /// The move that led to the position the talk is about.
+    pub fn last_move(&mut self, m: &MoveFacts) {
+        self.proof.add_last_move(m);
         self.text(&json!(m).to_string());
     }
 
-    fn analysis(&mut self, a: &Analysis) {
-        self.numbers.add_analysis(a);
+    /// Any other move that was looked up.
+    fn played(&mut self, m: &MoveFacts) {
+        self.proof.add_move(m);
+        self.text(&json!(m).to_string());
+    }
+
+    /// A move of the line that nobody asked about.
+    pub fn passed(&mut self, m: &RecentMove) {
+        if let Some(points) = m.loss {
+            self.proof.losses.push(Loss { color: Some(m.color), points, at: m.point.clone(), number: Some(m.number), asked: false });
+        }
+    }
+
+    /// Stones that are on one position and gone from the next.
+    pub fn taken(&mut self, before: &Position, after: &Position) {
+        let gone = before.points().filter(|&p| after.at(p).is_none()).filter_map(|p| Some((p.gtp(before.size()), before.at(p)?)));
+        self.proof.taken.extend(gone);
+    }
+
+    /// `now` for the position on the board.
+    fn analysis(&mut self, a: &Analysis, now: bool) {
+        self.proof.add_analysis(a, now);
         self.checked(a);
     }
 
     /// Takes out of a text what nothing here supports.
     pub fn check(&self, text: &str, position: &Position, you: Option<Color>) -> Checked {
-        check(text, &Known { position, allowed: &self.points, numbers: &self.numbers, you })
+        check(text, &Known { position, allowed: &self.points, proof: &self.proof, you })
     }
 
     /// Remembers that the strong network stands behind the answer.
@@ -104,7 +125,7 @@ impl Host {
     pub fn check(&self, text: &str, partial: bool) -> Checked {
         let e = self.evidence.lock().unwrap();
         if !partial { return e.check(text, &self.position, self.you) }
-        check_partial(text, &Known { position: &self.position, allowed: &e.points, numbers: &e.numbers, you: self.you })
+        check_partial(text, &Known { position: &self.position, allowed: &e.points, proof: &e.proof, you: self.you })
     }
 
     pub fn sources(&self) -> Vec<Source> {
@@ -221,7 +242,6 @@ impl Host {
         });
         self.learn(|e| {
             e.text(&result.to_string());
-            e.numbers.amounts.extend(captured.map(|c| c as f64));
             e.board = true;
         });
         match self.compare(&start, &line).await {
@@ -233,9 +253,11 @@ impl Host {
                     "changeForTheSideThatPlayedFirst": gain, "bestReply": reply,
                 });
                 self.learn(|e| {
-                    e.analysis(&before);
-                    e.analysis(&after);
-                    e.numbers.amounts.push(gain.abs());
+                    e.analysis(&before, after_move.is_none());
+                    e.analysis(&after, false);
+                    // What one side gains the other loses.
+                    let color = Some(if gain < 0.0 { by } else { by.other() });
+                    e.proof.losses.push(Loss { color, points: gain.abs(), at: moves.first().cloned().unwrap_or_default(), number: None, asked: true });
                     e.text(&result.to_string());
                 });
             }
@@ -281,7 +303,9 @@ mod tests {
         e.mention("Did D4 lose 40 points?");
         assert_eq!(e.check("Yes, D4 lost 40 points.", &position, None).removed, 1);
         assert_eq!(e.check("Look at D4 again.", &position, None).removed, 0);
-        e.text("9.2 points");
+        let known = RecentMove { number: 1, color: Color::Black, point: "D4".into(), verdict: None, loss: Some(9.2) };
+        e.passed(&known);
         assert_eq!(e.check("D4 lost about 9 points.", &position, None).removed, 0);
+        assert_eq!(e.check("That move lost about 9 points.", &position, None).removed, 1, "another move is meant");
     }
 }

@@ -145,6 +145,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_sets_up_the_whole_board_again_and_again_is_refused_fast() {
+        let dir = Folder::new("set-up");
+        let library = Library::open(&dir.join("library")).unwrap();
+        // One game, and the same in many small ones.
+        let (one, many) = (dir.join("one.sgf"), dir.join("many.sgf"));
+        fs::write(&one, format!("(;SZ[19]{})", ";AB[aa:ss]".repeat(100_000))).unwrap();
+        fs::write(&many, format!("(;SZ[19]{})", ";AB[aa:ss]".repeat(1000)).repeat(100)).unwrap();
+        let from = std::time::Instant::now();
+        let done = import(&library, &[one, many]).unwrap();
+        assert!(done.added <= 3 && done.skipped.len() >= 98, "{done:?}");
+        assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+    }
+
+    #[test]
     fn a_folder_is_imported_and_every_refusal_has_a_reason() {
         let dir = Folder::new("import");
         let files = dir.join("files");

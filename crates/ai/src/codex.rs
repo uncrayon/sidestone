@@ -33,8 +33,22 @@ const OFF: &[&str] = &[
     "view_image",
 ];
 
-fn features_off() -> Vec<String> {
-    OFF.iter().flat_map(|f| ["--disable".to_string(), f.to_string()]).collect()
+/// Without these switches a model could read files. Codex 0.144 looks at pictures on the disk and
+/// has no switch for it.
+const MUST_BE_OFF: &[&str] = &["shell_tool", "view_image"];
+const TOO_OLD: &str = "Sidestone can't switch off everything this version of Codex may do on your computer. Update Codex, then ask again.";
+
+/// Codex stops at the name of a feature it does not have, so only those it lists are named.
+async fn features_off(bin: &Path) -> Option<Vec<String>> {
+    let out = cli::output(bin, &["features", "list"]).await.filter(|o| o.status.success())?;
+    switches(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The switches for the features in this list, or None when one that must be off is not there.
+fn switches(list: &str) -> Option<Vec<String>> {
+    let known: Vec<&str> = list.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    let off = OFF.iter().filter(|f| known.contains(f)).flat_map(|f| ["--disable".to_string(), f.to_string()]).collect();
+    MUST_BE_OFF.iter().all(|f| known.contains(f)).then_some(off)
 }
 
 pub async fn status() -> AiProvider {
@@ -53,7 +67,9 @@ pub async fn status() -> AiProvider {
         let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         o.status.success() && text.contains("Logged in")
     });
-    if signed_in {
+    if signed_in && features_off(&bin).await.is_none() {
+        (p.state, p.detail) = ("tooOld".into(), Some(TOO_OLD.into()));
+    } else if signed_in {
         p.state = "ready".into();
         p.detail = Some("Uses your ChatGPT plan through Codex".into());
         p.models = tokio::time::timeout(Duration::from_secs(30), models(&bin)).await.ok().flatten().unwrap_or_default();
@@ -101,7 +117,7 @@ async fn models(bin: &Path) -> Option<Vec<ModelName>> {
 /// `app-server` can't skip the person's own config the way `exec --ignore-user-config` does,
 /// so each MCP server in it is switched off by name. None unless Codex then lists none as on.
 async fn flags_without_servers(bin: &Path) -> Option<Vec<String>> {
-    let mut flags = features_off();
+    let mut flags = features_off(bin).await?;
     for name in servers_on(bin, &flags).await? {
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
             return None;
@@ -120,6 +136,7 @@ async fn servers_on(bin: &Path, flags: &[String]) -> Option<Vec<String>> {
 
 pub async fn ask(r: &Request, model: Option<&str>, program: Option<&Path>, out: &Texts) -> Result<String, String> {
     let bin = cli::find("codex").await.ok_or("Codex isn't installed on this computer. Install it, or choose another model in Settings.")?;
+    let off = features_off(&bin).await.ok_or(TOO_OLD)?;
     let scratch = Scratch::new()?;
     let bridge = match &r.tools {
         Some(t) => Some(Bridge::open(t.clone(), &scratch).await?),
@@ -130,7 +147,7 @@ pub async fn ask(r: &Request, model: Option<&str>, program: Option<&Path>, out: 
         .arg(&scratch.work)
         .args(["-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\""])
         .args(["-c", if r.quick { "model_reasoning_effort=\"low\"" } else { "model_reasoning_effort=\"medium\"" }])
-        .args(features_off());
+        .args(off);
     if let Some(b) = &bridge {
         cmd.args(server_flags(&ToolServer::new(b, program)?));
     }
@@ -228,6 +245,17 @@ fn failed(detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switches_off_only_what_this_codex_has_and_never_runs_without_the_locks() {
+        // As `codex features list` prints them.
+        let line = |name: &str| format!("{name:<40}  stable             true\n");
+        let new: String = ["apps", "code_mode_host", "shell_tool", "view_image"].map(line).concat();
+        assert_eq!(switches(&new).unwrap().join(" "), "--disable shell_tool --disable apps --disable view_image");
+        for old in ["", "error: unrecognized subcommand", &["apps", "shell_tool"].map(line).concat()] {
+            assert_eq!(switches(old), None, "{old}");
+        }
+    }
 
     #[test]
     fn keeps_the_answer_and_drops_notes_and_lead_ins() {

@@ -24,12 +24,17 @@ const MAX_LINE: usize = 5000;
 /// moves of two games, 40 visits and 400 differed by more than a point in one of three, and four of
 /// seven mistakes just over the limit were under it with more visits.
 const SECOND_LOOK: u32 = 4;
-/// Losses up to this many times the limit are close enough to need one.
+/// Losses up to this many times the limit are close enough to need one, and so are those up to the
+/// blunder limit: the largest losses are the ones 40 visits see too small.
 const CLOSE: f64 = 1.5;
 /// A stone taken this many times over makes a move worth a stop in the replay.
 const KEY_CAPTURE: u32 = 3;
 /// In a record, how far back a note may still appear when the engine is slower than the reader.
 const NOTE_BACK: usize = 4;
+/// The notices about the part of the game.
+const MIDDLE: &str = "The middle game has started";
+const ENDGAME: &str = "The endgame has started";
+const FIGHT: &str = "A fight has started again";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,7 +62,12 @@ pub enum AnswerStatus { Streaming, Done, Stopped, Failed }
 pub enum ThreadEntry {
     Note { id: String, move_number: u32, note: Note, can_take_back: bool },
     Question { id: String, move_number: u32, text: String },
-    Answer { id: String, move_number: u32, text: String, sources: Vec<Source>, model: String, status: AnswerStatus, error: Option<String>, dropped: u32 },
+    Answer {
+        id: String, move_number: u32, text: String, sources: Vec<Source>, model: String, status: AnswerStatus, error: Option<String>, dropped: u32,
+        /// Not in English, so only its points and numbers were checked.
+        #[serde(default)]
+        unread: bool,
+    },
 }
 
 impl ThreadEntry {
@@ -83,6 +93,8 @@ pub struct GameView {
     pub id: String,
     pub kind: GameKind,
     pub saved: bool,
+    /// Deleted from the library while it is open, so it does not save itself any more.
+    pub removed: bool,
     pub info: GameInfo,
     pub you: Option<Color>,
     pub opponent: Option<String>,
@@ -369,20 +381,29 @@ impl Game {
         Some(at)
     }
 
+    /// The positions before and after a move, when the one is what the move was played in.
+    fn around(&self, id: NodeId) -> Option<(&Node, &Node)> {
+        let (before, after) = (self.nodes.get(&self.before(id)?)?, self.nodes.get(&id)?);
+        let parent = self.nodes.get(&self.tree.parent(id)?)?;
+        // Two moves in a row by one side: the engine looked at the other one's best move.
+        let turn = self.tree.play(id)?.color == before.position.to_play();
+        (turn && Arc::ptr_eq(&before.position, &parent.position)).then_some((before, after))
+    }
+
+    /// Whether this move can get a verdict at all. The pass that ends the game never does.
+    fn can_be_judged(&self, id: NodeId) -> bool {
+        let asked = |n: &Node| n.checked.is_some() || !n.unreadable && n.position.passes() < 2;
+        self.around(id).is_some_and(|(b, a)| asked(b) && asked(a))
+    }
+
     /// The analyses to judge a move by. None when stones were set up between the two positions, or
     /// when the two searches cannot be compared.
     fn sides(&self, id: NodeId) -> Option<Sides<'_>> {
-        let (before, after) = (self.nodes.get(&self.before(id)?)?, self.nodes.get(&id)?);
-        let parent = self.nodes.get(&self.tree.parent(id)?)?;
-        if !Arc::ptr_eq(&before.position, &parent.position) {
-            return None;
-        }
-        // Two moves in a row by one side: the engine looked at the other one's best move.
-        if self.tree.play(id)?.color != before.position.to_play() {
-            return None;
-        }
+        let (before, after) = self.around(id)?;
         let ours = |a: &&Arc<Analysis>| self.network.as_ref().is_none_or(|n| *n == a.network);
-        if let (Some(b), Some(a)) = (before.deep.as_ref().filter(ours), after.deep.as_ref().filter(ours)) {
+        if let (Some(b), Some(a)) = (before.deep.as_ref().filter(ours), after.deep.as_ref().filter(ours))
+            && a.network == b.network
+        {
             return Some(Sides { before: b, after: Some(a), second: true });
         }
         let b = before.checked.as_ref()?;
@@ -466,7 +487,10 @@ impl Game {
     fn second_look(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id).filter(|n| n.doubt)?;
         let has = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network));
-        [self.before(id)?, id].into_iter().find(|n| !has(n))
+        let sides = [self.before(id)?, id];
+        // Two long looks by two networks are not a pair either.
+        let network = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).map(|a| &a.network);
+        sides.iter().find(|n| !has(n)).or_else(|| (network(&sides[0]) != network(&id)).then_some(&sides[0])).copied()
     }
 
     // --- Moving about and playing --------------------------------------------------------------
@@ -633,6 +657,8 @@ impl Game {
             wanted.push(first(here));
             wanted.extend(self.before(here).map(first));
             wanted.extend(self.second_look(here).map(|n| (n, visits)));
+            // The replay goes there next, and waits less when the answer is on its way.
+            wanted.extend(self.next_moves(here).first().copied().map(first));
         }
         let quick = able.quick.then(|| [here, self.main_end].into_iter().find(|&n| (n == here || self.live()) && self.lacks(n, Depth::Quick))).flatten();
         if let Some(n) = quick {
@@ -720,9 +746,7 @@ impl Game {
             return false;
         }
         self.ensure(id);
-        if analysis.depth == Depth::Checked && self.network.as_ref() != Some(&analysis.network) {
-            self.network = Some(analysis.network.clone());
-        }
+        self.answered_by(&analysis);
         let node = self.nodes.get_mut(&id).expect("it was just worked out");
         match analysis.depth {
             Depth::Quick => node.quick = Some(Arc::new(analysis)),
@@ -740,11 +764,25 @@ impl Game {
             return false;
         }
         self.ensure(id);
+        self.answered_by(&analysis);
         let node = self.nodes.get_mut(&id).expect("it was just worked out");
         (node.deep, node.signals) = (Some(Arc::new(analysis)), None);
         self.notes_version += 1;
         self.judge_around(id);
         true
+    }
+
+    /// Keeps which strong network answers now, whether it was a first or a second look.
+    fn answered_by(&mut self, analysis: &Analysis) {
+        if analysis.depth == Depth::Checked && self.network.as_ref() != Some(&analysis.network) {
+            self.network = Some(analysis.network.clone());
+        }
+    }
+
+    /// The person chose another strong network. No name fits until it answers, so everything is
+    /// checked again; the verdicts there are stay until then.
+    pub fn new_network(&mut self) {
+        self.network = Some(String::new());
     }
 
     fn judge_around(&mut self, id: NodeId) {
@@ -790,7 +828,7 @@ impl Game {
             facts
         };
         let found = facts(sides.as_ref().and_then(|s| s.after).map(|a| &**a));
-        let close = found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < self.thresholds.mistake * CLOSE);
+        let close = found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < (self.thresholds.mistake * CLOSE).max(self.thresholds.blunder));
         if close && sides.as_ref().is_some_and(|s| !s.second) { Some((facts(None), true)) } else { Some((found, false)) }
     }
 
@@ -950,16 +988,24 @@ impl Game {
         let line = self.line(self.main_end);
         let reading = self.phase(&line);
         let (title, advice) = match reading.phase {
-            Phase::Middle => ("The middle game has started", "Look after your weak groups first, then lean on your opponent's."),
-            Phase::Endgame => ("The endgame has started", "From here the game is about borders. Close the ones worth most, and prefer moves your opponent has to answer."),
+            Phase::Middle if self.last_phase_notice() == Some(ENDGAME) => (FIGHT, "Look after the stones that are in danger before you go back to the borders."),
+            Phase::Middle => (MIDDLE, "Look after your weak groups first, then lean on your opponent's."),
+            Phase::Endgame => (ENDGAME, "From here the game is about borders. Close the ones worth most, and prefer moves your opponent has to answer."),
             _ => return,
         };
-        let is = |e: &Entry, t: &str| matches!(&e.body, ThreadEntry::Note { note, .. } if note.verdict.is_none() && note.title == t);
-        if self.entries.iter().any(|e| is(e, title) || is(e, "The endgame has started")) {
+        let said = self.last_phase_notice();
+        if said == Some(title) || said == Some(FIGHT) && title == MIDDLE {
             return;
         }
         let score = self.best(self.main_end).map(|a| score_text(a.score)).unwrap_or_default();
         self.notice(self.main_end, title, format!("{} {advice}", reading.text), vec![Source { kind: SourceKind::Engine, label: format!("KataGo · {score}") }]);
+    }
+
+    fn last_phase_notice(&self) -> Option<&'static str> {
+        self.entries.iter().rev().find_map(|e| match &e.body {
+            ThreadEntry::Note { note, .. } if note.verdict.is_none() => [MIDDLE, ENDGAME, FIGHT].into_iter().find(|t| *t == note.title),
+            _ => None,
+        })
     }
 
     pub fn review(&mut self) -> Review {
@@ -983,7 +1029,7 @@ impl Game {
                 Some(f) => ((**f).clone(), blank),
                 None => (unjudged(i as u32, play), blank),
             };
-            moves.push(ReviewMove { facts, phase, note, board: node.position.board_string() });
+            moves.push(ReviewMove { facts, phase, note, open: self.can_be_judged(n), board: node.position.board_string() });
         }
         review(&moves, self.you())
     }
@@ -1014,6 +1060,7 @@ impl Game {
             id: self.id.clone(),
             kind: self.kind(),
             saved: self.saved(),
+            removed: self.removed,
             you: self.you(),
             opponent: self.player.as_ref().map(|p| opponent_text(&p.rank)),
             node: self.current,
@@ -1285,7 +1332,7 @@ mod tests {
         g.learn(own, says(9, Depth::Checked, -20.0, "E5"));
         g.comment(own, &settings, ABLE).unwrap();
         reply(&mut g, "E5");
-        g.say(own, false, |id, move_number| ThreadEntry::Answer { id, move_number, text: "So far".into(), sources: vec![], model: "m".into(), status: AnswerStatus::Streaming, error: None, dropped: 0 });
+        g.say(own, false, |id, move_number| ThreadEntry::Answer { id, move_number, text: "So far".into(), sources: vec![], model: "m".into(), status: AnswerStatus::Streaming, error: None, dropped: 0, unread: false });
         let before = g.view(&settings, 1);
 
         let plan = g.save_plan(false).unwrap();
@@ -1357,6 +1404,10 @@ mod tests {
                 assert!(!g.still_wanted(&job, false, ABLE));
             }
             assert_eq!(g.view(&settings, 1).line[0].verdict, Some(verdict));
+            // Then the move that a replay comes to next, and nothing after that.
+            let (next, ahead) = (g.tip(), g.next_in_front(ABLE).unwrap());
+            assert_eq!((ahead.node, ahead.visits), (next, None));
+            g.learn(next, says(9, Depth::Checked, more, "E5"));
             assert!(g.next_in_front(ABLE).is_none());
 
             g.library_id = Some("g1".into());
@@ -1366,6 +1417,86 @@ mod tests {
             let mut back = Game::restore(2, "g1".into(), plan.tree.unwrap(), notebook, analyses, &settings).unwrap();
             assert_eq!(back.view(&settings, 1).line[0].verdict, Some(verdict), "the second look is kept with the game");
         }
+    }
+
+    #[test]
+    fn another_strong_network_ends_with_a_verdict_and_nothing_left_to_ask() {
+        let settings = Settings::default();
+        let by = |network: &str, visits, score| Analysis { network: network.into(), visits, ..says(9, Depth::Checked, score, "E5") };
+        for told in [false, true] {
+            let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
+            g.step(1);
+            let (start, own) = (g.line(g.tip())[0], g.current);
+            g.learn(own, says(9, Depth::Quick, 0.0, "E5"));
+            g.learn(start, by("strong", 40, 0.0));
+            g.learn(own, by("strong", 40, -7.0));
+            // Changed between the first look and the second one.
+            if told { g.new_network() }
+            let mut asked = 0;
+            while let Some(job) = g.next_in_front(ABLE) {
+                asked += 1;
+                assert!(asked < 9, "asks for ever: {job:?}");
+                let (visits, score) = (job.visits.unwrap_or(40), if job.node == own { -7.0 } else { 0.0 });
+                if job.visits.is_some() { g.learn_more(job.node, by("other", visits, score)) } else { g.learn(job.node, by("other", visits, score)) };
+            }
+            assert_eq!(g.view(&settings, 1).line[0].verdict, Some(Verdict::Mistake));
+        }
+    }
+
+    #[test]
+    fn a_checked_game_is_checked_again_by_a_new_network_and_keeps_its_verdicts_until_then() {
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
+        for (n, score) in g.line(g.tip()).into_iter().zip([0.0, -20.0, -20.0]) { g.learn(n, says(9, Depth::Checked, score, "E5")); }
+        assert!(g.next_behind(ABLE).is_none());
+        g.new_network();
+        assert!(g.next_behind(ABLE).is_some());
+        assert_eq!(g.view(&Settings::default(), 1).line[0].verdict, Some(Verdict::Blunder));
+    }
+
+    #[test]
+    fn a_large_mistake_gets_a_second_look_too() {
+        // 10.8 points at 40 visits were 25.8 at 400: a blunder that was only called a mistake.
+        let settings = Settings::default();
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
+        g.step(1);
+        let (start, own) = (g.line(g.tip())[0], g.current);
+        g.learn(start, says(9, Depth::Checked, 0.0, "E5"));
+        g.learn(own, says(9, Depth::Checked, -10.8, "E5"));
+        assert_eq!(g.facts_of(own).unwrap().verdict, None);
+        for (node, score) in [(start, 0.0), (own, -25.8)] {
+            g.learn_more(node, Analysis { visits: 160, ..says(9, Depth::Checked, score, "E5") });
+        }
+        assert_eq!(g.view(&settings, 1).line[0].verdict, Some(Verdict::Blunder));
+    }
+
+    #[test]
+    fn a_review_ends_when_the_passes_that_end_the_game_are_all_that_is_left() {
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg];B[];W[];B[])");
+        for n in g.line(g.tip()) {
+            while g.lacks(n, Depth::Checked) { g.learn(n, says(9, Depth::Checked, 0.0, "E5")); }
+        }
+        assert!(g.next_behind(ABLE).is_none());
+        let review = g.review();
+        assert_eq!((review.analysed, review.total), (3, 3), "{}", review.headline);
+    }
+
+    #[test]
+    fn a_fight_after_the_endgame_began_is_told() {
+        let mut g = new_game(9, Color::Black);
+        g.learn(g.current, says(9, Depth::Checked, 0.0, "E5"));
+        g.notice(g.current, ENDGAME, "Borders.".into(), vec![]);
+        for (own, answer) in [("A1", "A9"), ("J1", "J9"), ("A3", "A7"), ("C1", "C9"), ("E1", "E9"), ("G1", "G9"), ("J3", "J7"), ("C3", "C7"), ("G3", "G7")] {
+            g.play(own).unwrap();
+            let node = g.current;
+            reply(&mut g, answer);
+            for n in [node, g.tip()] { g.learn(n, says(9, Depth::Checked, 0.0, "E5")); }
+        }
+        let title = |g: &Game| g.last_phase_notice();
+        g.announce_phase();
+        let first = title(&g);
+        g.announce_phase();
+        assert_eq!((first, title(&g)), (Some(FIGHT), Some(FIGHT)), "once is enough");
+        assert_eq!(g.entries.len(), 2);
     }
 
     #[test]

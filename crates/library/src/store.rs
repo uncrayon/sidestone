@@ -256,22 +256,24 @@ impl Library {
             Some(_) => return Err(gone()),
             None => new_id(),
         };
+        let row = Row::of(tree);
         let mut db = lock(&self.write);
         let stamp = self.write_game(&id, tree, true)?;
         let tx = db.transaction().map_err(index_error)?;
-        put_own(&tx, &id, &Row::of(tree), now(), &stamp, self.checked()(&id)).map_err(index_error)?;
+        put_own(&tx, &id, &row, now(), &stamp, self.checked()(&id)).map_err(index_error)?;
         tx.commit().map_err(index_error)?;
         Ok(id)
     }
 
     /// Adds games from outside, all or as many as go well. The same game is kept once per shelf.
     pub fn add(&self, shelf: Shelf, trees: &[Tree]) -> Result<Vec<Added>> {
+        // Before the lock, so that large games do not keep others from saving.
+        let rows: Vec<Row> = trees.iter().map(Row::of).collect();
         let mut db = lock(&self.write);
         let tx = db.transaction().map_err(index_error)?;
         let mut done = vec![];
         let (now, checked) = (now(), self.checked());
-        for tree in trees {
-            let row = Row::of(tree);
+        for (tree, row) in trees.iter().zip(rows) {
             let there = tx
                 .prepare_cached("SELECT id FROM game WHERE hash = ? AND shelf = ?")
                 .and_then(|mut q| q.query_row(params![row.hash, shelf_number(shelf)], |r| r.get(0)).optional())

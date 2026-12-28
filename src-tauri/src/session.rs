@@ -27,8 +27,8 @@ const GATHER: Duration = Duration::from_millis(250);
 /// Moves are written soon after they are played. Analyses alone can wait: they are large, and only cost time.
 const SAVE_EVERY: Duration = Duration::from_secs(2);
 const SAVE_ANALYSES_EVERY: Duration = Duration::from_secs(30);
-/// How long a hint waits for the strong network before it takes what is there.
-const HINT_LIMIT: Duration = Duration::from_secs(12);
+/// How long a hint or an answer waits for the strong network before it takes what is there.
+const CHECK_LIMIT: Duration = Duration::from_secs(12);
 /// How the notice starts that a finished game still waits for its count.
 const UNCOUNTED: &str = "It could not be counted yet.";
 const MAX_QUESTION: usize = 4000;
@@ -589,20 +589,20 @@ impl App {
             (g.entries.len() != before || !notes.is_empty(), notes)
         });
         let Some((spoke, notes)) = said else { return false };
-        if let Some(choice) = settings.model().filter(|_| settings.ai.explain_notes) {
-            for (id, note, facts) in notes {
-                // Every rewording costs a question: praise gets one only when the person wants to hear it.
-                if facts.verdict >= Some(Verdict::Slack) || settings.coach == CoachMode::Guided {
-                    self.spawn(generation, self.clone().reword(generation, id, note, facts, choice.clone(), settings.level.clone()));
-                }
+        for (id, note, facts) in notes {
+            // Every rewording costs a question: praise gets one only when the person wants to hear it.
+            if facts.verdict >= Some(Verdict::Slack) || settings.coach == CoachMode::Guided {
+                self.spawn(generation, self.clone().reword(generation, id, note, facts));
             }
         }
         spoke
     }
 
-    async fn reword(self: Arc<Self>, generation: u64, id: String, note: Note, facts: MoveFacts, choice: sidestone_ai::Choice, level: String) {
+    async fn reword(self: Arc<Self>, generation: u64, id: String, note: Note, facts: MoveFacts) {
         let Ok(_turn) = self.wording.acquire().await else { return };
-        // While this one waited, the person may have stepped on.
+        // While this one waited, the person may have chosen another model, or none, or stepped on.
+        let settings = self.settings.get();
+        let Some(choice) = settings.model().filter(|_| settings.ai.explain_notes) else { return };
         let wanted = self.with(generation, |g| {
             let node = g.entries.iter().find(|e| e.body.id() == id).map(|e| e.node);
             node.is_some_and(|n| g.live() || g.near(n))
@@ -610,15 +610,16 @@ impl App {
         if wanted != Some(true) { return }
         // The points cost are in the verdict's mark; the title tells the model about them.
         let told = Note { title: verdict_text(&note, facts.loss), ..note.clone() };
-        let new = self.ai.polish(&choice, &told, &facts, &level, false).await;
+        let new = self.ai.polish(&choice, &told, &facts, &settings.level, false).await;
         if new.text == note.text { return }
         // Its words go through the same check as an answer. One false sentence, and the coach's own stay.
         let holds = self.with(generation, |g| {
             let node = g.entries.iter().find(|e| e.body.id() == id)?.node;
             let mut evidence = Evidence::new(g.tree.size());
-            evidence.played(&facts);
+            evidence.last_move(&facts);
             evidence.text(&note.text);
-            Some(evidence.check(&new.text, &g.position(node), g.you()).removed == 0)
+            let checked = evidence.check(&new.text, &g.position(node), g.you());
+            Some(checked.removed == 0 && !checked.unread)
         });
         if holds.flatten() != Some(true) { return }
         let changed = self.with(generation, |g| {
@@ -630,9 +631,9 @@ impl App {
         if changed == Some(true) { self.tell_now() }
     }
 
-    pub async fn hint(self: &Arc<Self>, step: HintStep) -> Result<Hint, String> {
-        let (generation, node) = self.open(|g| Ok((g.generation, g.current)))?;
-        // The board's own watcher is asking about this position already.
+    /// Waits a moment for the strong network's word on the position in front of the person. The
+    /// board's own watcher is asking about it already.
+    async fn settled(&self, generation: u64, node: NodeId) {
         let mut pulse = self.pulse.subscribe();
         let ready = async {
             loop {
@@ -642,7 +643,12 @@ impl App {
                 if has != Some(false) || !able.quick || pulse.changed().await.is_err() { return }
             }
         };
-        let _ = tokio::time::timeout(HINT_LIMIT, ready).await;
+        let _ = tokio::time::timeout(CHECK_LIMIT, ready).await;
+    }
+
+    pub async fn hint(self: &Arc<Self>, step: HintStep) -> Result<Hint, String> {
+        let (generation, node) = self.open(|g| Ok((g.generation, g.current)))?;
+        self.settled(generation, node).await;
         self.with(generation, |g| {
             let facts = g.position_facts(node);
             let position = g.position(node);
@@ -671,20 +677,26 @@ impl App {
         let choice = settings.model().ok_or("Choose a model first, in Settings under Models.")?;
         let model = self.ai.label(&choice);
         let cancel = Cancel::new();
-        let (generation, id, node, question, evidence, position) = self.open(|g| {
+        let (generation, id, node) = self.open(|g| {
             if g.chat.is_some() { return Err("The coach is still answering. Wait for it, or stop it first.".into()) }
             let node = g.current;
-            let (question, evidence) = question_about(g, node, &text, &settings.level);
-            g.say(node, false, |id, move_number| ThreadEntry::Question { id, move_number, text });
+            g.say(node, false, |id, move_number| ThreadEntry::Question { id, move_number, text: text.clone() });
             let id = g.say(node, false, |id, move_number| ThreadEntry::Answer {
-                id, move_number, text: String::new(), sources: vec![], model, status: AnswerStatus::Streaming, error: None, dropped: 0,
+                id, move_number, text: String::new(), sources: vec![], model, status: AnswerStatus::Streaming, error: None, dropped: 0, unread: false,
             });
             g.chat = Some((id.clone(), cancel.clone()));
-            Ok((g.generation, id, node, question, evidence, g.position(node)))
+            Ok((g.generation, id, node))
         })?;
-        let host = Arc::new(Host::new(self.clone(), generation, node, position, question.you, evidence));
         let (app, entry) = (self.clone(), id.clone());
         self.spawn(generation, async move {
+            // An answer that starts from a rough estimate would keep its mistakes.
+            tokio::select! {
+                () = app.settled(generation, node) => {}
+                () = cancel.cancelled() => {}
+            }
+            let about = app.with(generation, |g| g.attached(node).then(|| (question_about(g, node, &text, &settings.level), g.position(node))));
+            let Some(((question, evidence), position)) = about.flatten() else { return };
+            let host = Arc::new(Host::new(app.clone(), generation, node, position, question.you, evidence));
             let mut on = |event| app.answered(generation, &entry, &host, event);
             app.ai.ask(&choice, &question, host.clone(), &cancel, &mut on).await;
         });
@@ -714,12 +726,12 @@ impl App {
         let checked = if let AnswerEvent::Done { text, .. } = &growing { Some(host.check(text, false)) } else { None };
         self.with(generation, |g| {
             if g.chat.as_ref().is_some_and(|c| c.0 == id) { g.chat = None }
-            let Some(ThreadEntry::Answer { text, sources, model, status, error, dropped, .. }) = g.entry(id) else { return };
+            let Some(ThreadEntry::Answer { text, sources, model, status, error, dropped, unread, .. }) = g.entry(id) else { return };
             match growing {
                 AnswerEvent::Done { model: by, .. } => {
                     let checked = checked.expect("made above");
                     *model = by;
-                    *dropped = checked.removed;
+                    (*dropped, *unread) = (checked.removed, checked.unread);
                     *text = checked.text.trim().to_string();
                     if text.is_empty() {
                         *status = AnswerStatus::Failed;
@@ -743,6 +755,7 @@ impl App {
         let new = self.settings.set(new)?;
         if let Some(g) = &mut *self.game.lock().unwrap() {
             g.configure(&new, new.level != old.level);
+            if new.engine.strong_network != old.engine.strong_network { g.new_network() }
         }
         if new.engine != old.engine {
             self.engine.configure(new.engine.clone()).await;
@@ -871,7 +884,8 @@ fn question_about(g: &mut Game, node: NodeId, text: &str, level: &str) -> (Quest
     evidence.mention(text);
     evidence.position(&facts);
     if let Some(a) = g.best(node) { evidence.checked(a) }
-    if let Some(m) = &last_move { evidence.played(m) }
+    if let Some(m) = &last_move { evidence.last_move(m) }
+    for pair in line[..=at].windows(2) { evidence.taken(&g.position(pair[0]), &g.position(pair[1])) }
     for p in position.points().filter(|&p| position.at(p).is_some()) {
         evidence.text(&p.gtp(position.size()));
     }
@@ -879,7 +893,7 @@ fn question_about(g: &mut Game, node: NodeId, text: &str, level: &str) -> (Quest
     let items = g.view(&settings, 0).line;
     let recent: Vec<RecentMove> = items.iter().take(at).map(|m| RecentMove { number: m.number, color: m.color, point: m.point.clone(), verdict: m.verdict, loss: m.loss }).collect();
     for m in &items { evidence.text(&m.point) }
-    for m in recent.iter().rev().take(16) { evidence.text(&format!("{:.1} points", m.loss.unwrap_or(0.0))) }
+    for m in &recent { evidence.passed(m) }
     let (mut notes, mut turns, mut asked) = (vec![], vec![], None);
     for e in g.entries.iter().filter(|e| line[..=at].contains(&e.node)) {
         match &e.body {

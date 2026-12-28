@@ -250,7 +250,7 @@ impl Assets {
                     let _ = std::fs::remove_dir_all(&fresh);
                     return Err(e);
                 }
-                std::fs::rename(&fresh, self.programs().join(id)).map_err(|e| Error::Other(format!("Couldn't save the engine: {e}")))?;
+                put_in_place(&fresh, &self.programs().join(id)).map_err(|e| Error::Other(format!("Couldn't save the engine: {e}")))?;
                 let _ = std::fs::remove_file(zip);
                 Ok(())
             }
@@ -268,6 +268,14 @@ impl Assets {
             }),
         };
         gone.map_err(|e| Error::Other(format!("{} couldn't be removed: {e}", item.name)))
+    }
+}
+
+/// Moves a folder to where another may still be: what is left of an engine that no longer works.
+fn put_in_place(fresh: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(to) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::rename(fresh, to),
     }
 }
 
@@ -366,6 +374,19 @@ mod tests {
             assert_eq!(id_, id);
             for os in ["linux", "windows"] { assert!(catalogue(os, "x86_64").iter().any(|i| i.id == id_)); }
         }
+    }
+
+    #[test]
+    fn a_new_engine_takes_the_place_of_a_broken_one() {
+        let dir = std::env::temp_dir().join(format!("sidestone place {}", std::process::id()));
+        let (fresh, to) = (dir.join("a.new"), dir.join("a"));
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join(EXE), "new").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("left over"), "old").unwrap();
+        put_in_place(&fresh, &to).unwrap();
+        assert!(program_in(&to).is_some() && !to.join("left over").exists() && !fresh.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

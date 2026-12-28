@@ -12,6 +12,7 @@ use sidestone_library::import::{Imported, import};
 use sidestone_library::ogs::{OgsGame, OgsPlayer};
 use sidestone_library::packs::{self, Pack};
 use sidestone_library::{CANCELLED, LibraryPage, LibraryQuery};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,13 +65,44 @@ pub async fn game_review(app: Running<'_>) -> Answer<Review> { app.review().awai
 pub async fn game_sgf(app: Running<'_>) -> Answer<String> { app.sgf() }
 
 /// Writes only game files, so that nothing in the window can use this to write anything else.
+/// Returns the file it wrote.
 #[tauri::command]
-pub async fn game_export(app: Running<'_>, path: PathBuf) -> Answer<()> {
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sgf")) {
-        return Err("Give the file a name that ends in .sgf.".into());
-    }
+pub async fn game_export(app: Running<'_>, path: PathBuf) -> Answer<PathBuf> {
     let sgf = app.sgf()?;
-    blocking(move || std::fs::write(&path, sgf).map_err(|e| format!("Could not save the file: {e}"))).await
+    blocking(move || write_game(path, &sgf)).await
+}
+
+fn write_game(path: PathBuf, sgf: &str) -> Answer<PathBuf> {
+    let failed = |e: std::io::Error| format!("Could not save the file: {e}");
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sgf")) {
+        return std::fs::write(&path, sgf).map_err(failed).map(|()| path);
+    }
+    let mut name = path.into_os_string();
+    name.push(".sgf");
+    // The person was asked about the name they typed, not about this one.
+    match std::fs::File::create_new(&name).and_then(|mut f| f.write_all(sgf.as_bytes())) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("There is already a file called {}. Choose another name.", PathBuf::from(name).file_name().unwrap_or_default().display())),
+        done => done.map_err(failed).map(|()| name.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_game;
+
+    #[test]
+    fn an_exported_game_ends_in_sgf_and_writes_over_nothing_unasked() {
+        let dir = std::env::temp_dir().join(format!("sidestone export {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A dot in a name is not an ending.
+        assert_eq!(write_game(dir.join("Black 3.5 kyu"), "a").unwrap(), dir.join("Black 3.5 kyu.sgf"));
+        assert!(write_game(dir.join("Black 3.5 kyu"), "b").unwrap_err().contains("Black 3.5 kyu.sgf"));
+        assert_eq!(std::fs::read_to_string(dir.join("Black 3.5 kyu.sgf")).unwrap(), "a");
+        // Here the file window has asked already.
+        write_game(dir.join("Black 3.5 kyu.sgf"), "c").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("Black 3.5 kyu.sgf")).unwrap(), "c");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tauri::command]
