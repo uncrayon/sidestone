@@ -6,8 +6,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sidestone-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-sidestone-core.workspace = true
 tokio.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+keyring = "4.2.0"
+getrandom = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
