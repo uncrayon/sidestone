@@ -139,7 +139,8 @@ async fn an_opponent_who_cannot_move_waits_and_a_game_that_cannot_be_saved_stays
     app.close().await;
     let kept = library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap();
     assert_eq!(kept.games[0].moves, 2);
-    std::fs::remove_dir_all(&dir).unwrap();
+    // Windows keeps the folder while the library is open in it.
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
