@@ -1,0 +1,134 @@
+/* Library, find games, settings, review and first start. Shared parts are in components.css. */
+.view-main { position: relative; flex: 1; min-width: 0; min-height: 0; box-sizing: border-box; overflow: auto; padding: var(--space-xl) var(--space-2xl) var(--space-2xl); }
+.view-page { padding: var(--space-2xl) var(--space-xl); }
+.view-narrow { display: flex; flex-direction: column; gap: var(--space-xl); max-width: 680px; margin: 0 auto; }
+.view-nav .go-nav small { padding-left: var(--space-s); }
+.view-nav-label { padding: var(--space-m) var(--space-l) var(--space-s); }
+.view-nav-label + .go-nav { padding-top: 0; }
+.go-nav button:focus-visible, .view-link:focus-visible, .view-again-board:focus-visible, .view-more summary:focus-visible, .view-banner summary:focus-visible, .view-turns:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.view-link:focus-visible, .view-again-board:focus-visible { outline-offset: 2px; }
+.view-stack { display: flex; flex-direction: column; gap: var(--space-m); min-width: 0; }
+.view-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-m); }
+.view-ok { color: var(--accent); }
+.view-warn { color: var(--verdict-slack); }
+.view-error, .go-row-text small.view-error { color: var(--verdict-blunder); overflow-wrap: anywhere; }
+.view-anchor { position: relative; }
+.view-menu { top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; min-width: 180px; }
+.view-link { padding: 0; border: 0; border-radius: 3px; background: none; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.view-dialog-text { padding: var(--space-s) 0; }
+.view-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-m); padding-top: var(--space-l); }
+
+/* A line that tells something, with at most one thing to do about it */
+.view-notice, .view-banner { display: flex; align-items: center; gap: var(--space-m); box-sizing: border-box; min-height: 50px; padding: 8px var(--space-m); border-radius: var(--radius-card); background: var(--card-bg); box-shadow: var(--shadow-card); }
+.view-notice .go-btn { flex: none; }
+.view-banner { margin-top: var(--space-l); background: var(--accent-tint); box-shadow: none; }
+.view-banner summary { width: fit-content; }
+.view-banner ul { margin: var(--space-s) 0 0; padding: 0 0 0 var(--space-l); max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
+
+/* Library */
+.view-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-m); }
+.view-toolbar h1 { flex: 1 1 160px; }
+.view-search { flex: 0 1 260px; min-width: 180px; }
+.view-search input::-webkit-search-cancel-button { filter: grayscale(1); }
+.view-section-head { display: flex; align-items: baseline; padding: var(--space-xl) 0 var(--space-s); }
+.view-count { padding: var(--space-m) 0 var(--space-s); }
+.view-cards { display: grid; align-content: start; gap: 12px; box-sizing: border-box; margin: 0; padding: 0; list-style: none; }
+.view-cards > li { position: relative; min-width: 0; }
+.view-card { box-sizing: border-box; width: 100%; height: 100%; }
+.view-card .go-board { flex: none; height: auto; aspect-ratio: 1; }
+.view-card-text { display: flex; flex-direction: column; min-width: 0; }
+.view-card-chip { align-self: flex-start; margin-top: var(--space-s); }
+.view-card[aria-pressed="true"] { background: var(--selected-bg); box-shadow: inset 0 0 0 2px var(--accent); }
+.view-card-tick { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-pill); background: var(--osd-bg); box-shadow: inset 0 0 0 2px #ffffff; color: #ffffff; }
+.view-card[aria-pressed="true"] .view-card-tick { background: var(--accent-bg); }
+.view-card-delete { position: absolute; top: 12px; right: 12px; background: var(--osd-bg); color: var(--osd-fg); opacity: 0; }
+.view-card-delete:hover { background: var(--destructive-bg); }
+li:hover > .view-card-delete, li:focus-within > .view-card-delete { opacity: 1; }
+.view-card-wait { display: block; padding: var(--space-s); }
+.view-card-wait span { display: block; aspect-ratio: 1; border-radius: var(--radius-board); background: var(--hover-bg); }
+.view-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-m); min-height: 60vh; text-align: center; }
+.view-empty > .go-icon { width: 36px; height: 36px; color: var(--fg-dim); }
+.view-empty > p { max-width: 460px; text-wrap: balance; }
+.view-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-m); padding-top: var(--space-s); }
+.view-drop { position: absolute; inset: var(--headerbar-height) 0 0; z-index: 15; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); box-shadow: inset 0 0 0 3px var(--accent); }
+.view-drop .go-popover { display: flex; flex-direction: column; align-items: center; gap: var(--space-s); padding: var(--space-xl) var(--space-3xl); }
+
+/* Find games */
+.view-intro { margin: 4px 0 var(--space-xl); }
+.view-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-xl); }
+.view-columns > section { flex: 1 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.view-columns > section + section { flex-basis: 440px; }
+.view-lead { padding-bottom: 6px; }
+.view-stack > .view-lead { margin-bottom: -6px; }
+.view-line-actions { position: sticky; bottom: 0; z-index: 1; display: flex; flex-direction: column; gap: var(--space-s); padding: var(--space-m) 0; background: var(--window-bg); }
+.view-pick { min-height: 46px; }
+.view-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent-bg); }
+.view-pick .go-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-no-stone { visibility: hidden; }
+.view-why { display: flex; gap: var(--space-m); color: var(--fg-dim); }
+.view-why .go-icon { margin-top: 2px; }
+.view-why b { color: var(--fg); }
+
+/* Settings */
+.view-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-m); padding-bottom: var(--space-s); }
+.view-group-head .go-group-label { padding: 0; }
+.view-group-head .go-btn { margin: -6px 0; }
+.view-value { min-width: 76px; text-align: right; }
+.view-progress { margin-top: 8px; }
+.view-reason { max-width: 280px; text-align: right; }
+.view-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.view-narrow .go-seg, .view-narrow .go-row > .go-btn { flex: none; }
+.view-more summary { width: fit-content; padding: 4px 0 var(--space-m); border-radius: var(--radius-s); font-weight: 700; }
+.view-select { max-width: 280px; }
+.view-provider + .view-provider, .view-provider + .go-row, .go-row + .view-provider { box-shadow: inset 0 1px var(--border); }
+.view-used { padding: 0 8px; font-weight: 700; }
+.view-under, .view-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-s); padding: 0 var(--space-m) var(--space-m) 40px; }
+.view-command { display: flex; align-items: center; gap: var(--space-s); padding: 3px 3px 3px var(--space-m); border-radius: var(--radius-button); background: var(--view-bg); box-shadow: inset 0 0 0 1px var(--border); }
+.view-command code { font-family: var(--font-mono); font-size: 13px; user-select: all; -webkit-user-select: all; }
+.view-form { align-items: stretch; }
+.view-form label { font-weight: 700; }
+.view-form-line { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.view-form-line .go-entry { flex: 1 1 220px; }
+.view-sent { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: var(--space-l); }
+
+/* Review */
+.view-review { display: flex; flex-direction: column; gap: var(--space-xl); max-width: 980px; margin: 0 auto; }
+.view-review-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-m); }
+.view-review-head > .go-spacer { flex: 1 1 320px; }
+.view-running { display: flex; flex-direction: column; gap: var(--space-s); }
+.view-running .go-icon { vertical-align: -3px; }
+.view-plain-title { margin: 0; font-size: 14px; line-height: 20px; }
+.view-turns { position: relative; height: 142px; border-radius: var(--radius-s); cursor: pointer; }
+.view-turns .go-graph { height: 100%; }
+.view-turns-phase { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.view-mark { stroke-width: 4; vector-effect: non-scaling-stroke; }
+.view-mark-mistake { stroke: var(--verdict-mistake); }
+.view-mark-blunder { stroke: var(--verdict-blunder); stroke-width: 7; }
+.view-mark-best { stroke: var(--verdict-best); }
+.view-scale { position: absolute; top: 2px; left: 4px; color: var(--fg-dim); pointer-events: none; }
+.view-scale-low { top: auto; bottom: 18px; }
+.view-phases { display: flex; gap: var(--space-m); font-size: 12px; line-height: 16px; }
+.view-phases > span { display: flex; flex: 1 1 0; flex-direction: column; min-width: max-content; }
+.view-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-m); }
+.view-tile { gap: 2px; }
+.view-tile b { font-size: 20px; line-height: 26px; }
+.view-again-title { padding-bottom: 8px; }
+.view-again { align-items: flex-start; padding: var(--space-m); }
+.view-again-board { flex: none; width: 148px; padding: 0; border: 0; border-radius: var(--radius-board); background: none; }
+.view-again-text { gap: var(--space-s); line-height: 22px; }
+.view-again-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); }
+
+/* First start */
+.view-first { padding-top: var(--space-3xl); }
+.view-first .view-narrow { gap: var(--space-l); max-width: 640px; }
+.view-first h1:focus { outline: none; }
+.view-first-text { font-size: 16px; line-height: 24px; }
+.view-steps { margin: 0 0 var(--space-m); padding: 0; list-style: none; }
+.view-install { display: flex; align-items: center; gap: var(--space-m); padding: var(--space-m); border-radius: var(--radius-card); background: var(--accent-tint); }
+.view-install small { display: block; font-size: 12px; line-height: 16px; }
+.view-first-model:empty { display: none; }
+.view-later { text-align: right; }
+@media (max-width: 1100px) {
+  .view-nav { width: 208px; }
+  .view-main { padding-right: var(--space-xl); padding-left: var(--space-xl); }
+}

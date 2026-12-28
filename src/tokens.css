@@ -40,6 +40,7 @@
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
 }
 :root, [data-theme="dark"], .go-dark {
+  color-scheme: dark;
   --window-bg: #1f2324;
   --view-bg: #191c1d;
   --headerbar-bg: #2a2f30;
@@ -75,6 +76,7 @@
   --shadow-card: none;
 }
 [data-theme="light"], .go-light {
+  color-scheme: light;
   --window-bg: #f6f7f6;
   --view-bg: #ffffff;
   --headerbar-bg: #ffffff;

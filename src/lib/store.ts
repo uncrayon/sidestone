@@ -1,0 +1,202 @@
+// What the window shows. The game itself lives on the Rust side; this keeps the last snapshot and
+// the few things only the interface knows: which screen, which preview, whether a replay runs.
+import { useSyncExternalStore } from "react";
+import { api, errorText, on } from "./backend";
+import type { AiProvider, EngineStatus, GameView, Hint, HintStep, NewGame, Settings } from "./types";
+
+export type Screen =
+  | { name: "game" } | { name: "library" } | { name: "find" } | { name: "review" } | { name: "firstRun" }
+  | { name: "settings"; section?: string };
+
+export interface AppState {
+  screen: Screen;
+  game: GameView | null;
+  settings: Settings | null;
+  engine: EngineStatus | null;
+  providers: AiProvider[];
+  /** The hint for the position on the board. Gone as soon as the position changes. */
+  hint: Hint | null;
+  hintBusy: boolean;
+  /** Better moves the person asked to see, by move number. */
+  better: Record<number, Hint>;
+  /** Notes the person answered with "Play on". */
+  settled: string[];
+  /** A point named in the text, pointed at (hover) or kept on the board (pinned). */
+  preview: { point: string; moveNumber: number; pinned: boolean } | null;
+  /** The T key: shows or hides territory whatever the layers say. Null follows the layers. */
+  territory: boolean | null;
+  playing: boolean;
+  /** The coach's pane is open. A hint opens it, because that is where its text is. */
+  coachOpen: boolean;
+  /** The text of answers that are still being written, by entry id. */
+  deltas: Record<string, string>;
+  dialog: "newGame" | "resign" | null;
+  toast: string | null;
+}
+
+let state: AppState = {
+  screen: { name: "game" }, game: null, settings: null, engine: null, providers: [], hint: null, hintBusy: false, better: {}, settled: [],
+  preview: null, territory: null, playing: false, coachOpen: true, deltas: {}, dialog: null, toast: null,
+};
+const listeners = new Set<() => void>();
+
+export const get = () => state;
+export function set(patch: Partial<AppState>) {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+/** `pick` must return something that keeps its identity while nothing changed: a field, not a new object. */
+export function useStore<T>(pick: (s: AppState) => T): T {
+  return useSyncExternalStore(subscribe, () => pick(state));
+}
+
+export function showCoach(open: boolean) {
+  localStorage.setItem("sidestone.coach", open ? "open" : "closed");
+  set({ coachOpen: open });
+}
+
+let toastTimer = 0;
+export function toast(text: string | null) {
+  clearTimeout(toastTimer);
+  set({ toast: text });
+  if (text) toastTimer = window.setTimeout(() => set({ toast: null }), 7000);
+}
+/** Runs a command and tells the person when it fails. */
+async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await work();
+  } catch (e) {
+    toast(errorText(e));
+  }
+}
+
+export function receive(game: GameView | null) {
+  const old = state.game;
+  if (!game || !old || game.id !== old.id) {
+    set({ game, hint: null, better: {}, settled: [], preview: null, territory: null, playing: false, deltas: {} });
+    return;
+  }
+  if ((game.revision ?? 0) < (old.revision ?? 0)) return;
+  if (game.node === old.node) return set({ game });
+  // A move that was taken back takes its better move with it.
+  const better = Object.fromEntries(Object.entries(state.better).filter(([n]) => Number(n) <= game.lineLength));
+  set({ game, hint: null, preview: null, better });
+}
+const change = (work: () => Promise<GameView>) => attempt(async () => receive(await work()));
+
+/** Loads everything the window needs and listens for changes. Returns the clean-up. */
+export function start(): () => void {
+  set({ coachOpen: localStorage.getItem("sidestone.coach") !== "closed" });
+  const offs = [
+    on("game://changed", receive),
+    on("chat://delta", ({ id, text }) => set({ deltas: { ...state.deltas, [id]: text } })),
+    on("engine://status", (engine) => set({ engine })),
+    on("save://failed", toast),
+  ];
+  void attempt(async () => {
+    const [settings, game, engine] = await Promise.all([api.settingsGet(), api.gameCurrent(), api.engineStatus()]);
+    set({ settings, engine });
+    if (!state.game) receive(game);
+    if (!game && engine.state === "missing" && !localStorage.getItem("sidestone.welcomed")) set({ screen: { name: "firstRun" } });
+  });
+  void refreshProviders();
+  return () => offs.forEach((off) => off());
+}
+export const refreshProviders = () => attempt(async () => set({ providers: await api.aiProviders() }));
+/** Settings and models may have changed on another screen. */
+export const refreshSettings = () => attempt(async () => set({ settings: await api.settingsGet() }));
+
+export const go = (screen: Screen) => set({ screen, playing: false, dialog: null });
+
+export async function saveSettings(patch: Partial<Settings>) {
+  const old = state.settings;
+  if (!old) return;
+  const next = { ...old, ...patch };
+  set({ settings: next });
+  await attempt(async () => {
+    try {
+      const saved = await api.settingsSet(next);
+      // A second switch flipped meanwhile must not flicker back.
+      if (state.settings === next) set({ settings: saved });
+    } catch (e) {
+      if (state.settings === next) set({ settings: old });
+      throw e;
+    }
+  });
+}
+
+// --- the game ---
+export const newGame = (options: NewGame) =>
+  attempt(async () => {
+    receive(await api.gameNew(options));
+    set({ screen: { name: "game" }, dialog: null });
+    void refreshSettings();
+  });
+export const openGame = (id: string) =>
+  attempt(async () => {
+    receive(await api.gameOpen(id));
+    go({ name: "game" });
+  });
+export const play = (point: string) => change(() => api.gamePlay(point));
+export const undo = () => change(() => api.gameUndo());
+export const resign = () => change(() => api.gameResign());
+export const mainLine = () => change(() => api.gameMainLine());
+
+/** A held-down arrow key sends steps faster than they come back: the ones in between are added up. */
+let owed = 0;
+let stepping = false;
+export async function step(by: number) {
+  owed += by;
+  if (stepping) return;
+  stepping = true;
+  while (owed !== 0) {
+    const now = owed;
+    owed = 0;
+    await change(() => api.gameStep(now));
+  }
+  stepping = false;
+}
+export const FAR = 100_000;
+export function gotoMove(n: number) {
+  const { game } = state;
+  if (!game || n === game.moveNumber) return;
+  const item = game.line[n - 1];
+  if (n <= 0 || !item) return void step(-FAR);
+  void change(() => api.gameGoto(item.node));
+}
+
+const NEXT: Record<HintStep, HintStep> = { area: "idea", idea: "move", move: "move" };
+/** The next of the three hints for this position, or the one named. */
+export async function hint(want?: HintStep) {
+  const { game, hint: old, hintBusy } = state;
+  if (!game || hintBusy) return;
+  const step = want ?? (old ? NEXT[old.step] : "area");
+  if (old?.step === step) return;
+  set({ hintBusy: true });
+  const next = await attempt(() => api.gameHint(step));
+  // The answer belongs to the position it was asked for.
+  const same = state.game?.id === game.id && state.game.node === game.node;
+  set({ hintBusy: false, ...(next && same ? { hint: next } : {}) });
+  if (next && same && !state.coachOpen) showCoach(true);
+}
+export async function toggleBetter(moveNumber: number) {
+  const { [moveNumber]: shown, ...rest } = state.better;
+  if (shown) return set({ better: rest });
+  const { game } = state;
+  const found = await attempt(() => api.gameShowBetter(moveNumber));
+  if (found && state.game?.id === game?.id) set({ better: { ...state.better, [moveNumber]: found } });
+}
+
+/** The engine could not move. A fresh start is the one thing that may help, and the Rust side then asks again. */
+export const retryOpponent = () => attempt(() => api.engineRestart());
+
+// --- questions ---
+export async function ask(text: string): Promise<boolean> {
+  set({ playing: false });
+  return (await attempt(() => api.chatAsk(text))) !== undefined;
+}
+export const stopAnswer = () => attempt(() => api.chatStop());

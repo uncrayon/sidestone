@@ -35,6 +35,10 @@ export interface GameView {
   analysis: Analysis | null; facts: PositionFacts | null;
   thinking: boolean; ended: boolean; result: string | null;
   thread: ThreadEntry[];
+  /** Counts up with every change, so that a slow reply cannot overwrite a newer event. */
+  revision?: number;
+  /** Why the opponent does not move, when it can't. */
+  problem?: string | null;
 }
 export interface NewGame { size: 9 | 13 | 19; you: Color | "random"; opponentRank: string /* "10k", "1d", "max" */; handicap: number; komi: number; rules: Rules; coach: CoachMode }
 export type CoachMode = "quiet" | "mistakes" | "guided";
@@ -61,9 +65,9 @@ export interface Settings {
   phaseNotices: boolean; pauseWhileTyping: boolean; replaySeconds: number; stopAtKeyMoves: boolean;
   level: string /* your rank, "12k": sets how much the coach explains */;
   engine: { path: string | null; config: string | null; quickNetwork: string | null; strongNetwork: string | null; humanNetwork: string | null; checkedVisits: number; threads: number };
-  ai: { provider: string; model: string | null; explainNotes: boolean };
+  ai: { provider: string; model: string | null; explainNotes: boolean; /** Address of a local or other OpenAI-compatible server. Null looks for one on this computer. */ localUrl?: string | null };
 }
-export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null }
-export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[] }
-export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[] }
+export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null; /** Part of the set that suits this computer. */ recommended?: boolean; /** Who made it and under which licence. */ terms?: string }
+export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[]; /** A strong and a human-like network can be used, installed here or named in the settings. */ checkedAvailable?: boolean; humanAvailable?: boolean }
+export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[]; /** Where to create a key. */ keyUrl?: string | null; /** The end of the saved key, to tell which one it is. */ keyHint?: string | null }
 export interface DownloadProgress { id: string; done: number; total: number | null; state: "running" | "done" | "failed" | "cancelled"; error: string | null }
