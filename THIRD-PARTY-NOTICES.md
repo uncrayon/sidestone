@@ -343,14 +343,16 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### All Rust packages
 
 The app holds several hundred Rust packages. Their exact versions are in `Cargo.lock`, and their source is on
-<https://crates.io>. This lists those in the app for the system you are on, with their licences:
+<https://crates.io>. Their licence texts are in
+[src-tauri/licences/rust-packages.txt](src-tauri/licences/rust-packages.txt), which comes with the app and can be read in it.
+`npm run licences` writes that file again, and so does each release build. This lists the packages in the app for the system
+you are on:
 
 ```sh
 cargo tree --workspace --locked -e normal --prefix none --format "{l}  {p}" | sed 's/ (\*)$//' | sort -u
 ```
 
-Add `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` for another system. The licence texts are in the
-folder of each package, under `~/.cargo/registry/src`.
+Add `--target x86_64-pc-windows-msvc` or `--target aarch64-apple-darwin` for another system.
 
 Most are under MIT or Apache-2.0. The rest are under BSD, ISC, Zlib, Unicode, Unlicense, CC0 or MPL-2.0 terms. Those under
 MPL-2.0 are `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors`. They are used unchanged. By what the
