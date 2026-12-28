@@ -46,5 +46,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx vitest run
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
+      # Every warning of every crate shows, also when a test failed.
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+        if: ${{ !cancelled() }}

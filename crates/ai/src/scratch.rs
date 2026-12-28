@@ -21,6 +21,7 @@ impl Scratch {
         // The temp folder can be shared with other users: a name they can't guess, created by
         // us and closed to them, so nobody can prepare it or look inside.
         let base = std::env::temp_dir().join(format!("sidestone-{}", &random_hex()?[..32]));
+        #[cfg_attr(windows, expect(unused_mut))]
         let mut make = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);

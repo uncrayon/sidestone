@@ -243,7 +243,7 @@ impl ToolServer {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -255,7 +255,6 @@ mod tests {
     /// Stopping an answer must also end what the model's app started, such as `node` behind
     /// an npm wrapper or the tool server.
     #[tokio::test]
-    #[cfg(target_os = "linux")]
     async fn dropping_a_run_ends_the_whole_group() {
         let mut cmd = command(Path::new("/bin/sh"));
         cmd.args(["-c", "sleep 300 & echo $!; wait"]);
