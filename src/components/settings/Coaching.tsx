@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { rankText } from "../../lib/board";
 import { saveSettings } from "../../lib/store";
 import type { CoachMode, Settings } from "../../lib/types";
@@ -21,7 +22,13 @@ export function LevelSelect({ id, value, onChange }: { id: string; value: string
 }
 
 export function Coaching({ settings: s }: { settings: Settings }) {
-  const cost = (patch: Parameters<typeof limits>[0]) => void saveSettings(limits(patch, s));
+  // What was chosen here. A limit that the other one pushed goes back to it as soon as it can.
+  const chosen = useRef({ mistakePoints: s.mistakePoints, blunderPoints: s.blunderPoints });
+  const cost = (patch: Parameters<typeof limits>[0]) => {
+    const next = limits(patch, chosen.current);
+    chosen.current = { ...chosen.current, ...patch };
+    void saveSettings(next);
+  };
   return (
     <>
       <h1 className="go-title-1">Coaching</h1>

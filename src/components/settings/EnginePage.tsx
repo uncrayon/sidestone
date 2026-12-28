@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, errorText, pickFile } from "../../lib/backend";
-import { saveSettings, set, toast, useStore } from "../../lib/store";
+import { refreshEngine, saveSettings, set, toast, useStore } from "../../lib/store";
 import type { EngineAsset, EngineStatus, Settings } from "../../lib/types";
 import { Icon } from "../Icon";
 import { installAsset, useDownloads } from "./downloads";
@@ -92,7 +92,7 @@ export function EnginePage({ settings: s, engine }: { settings: Settings; engine
             <small>{engine.message ?? (engine.state === "ready" ? [`${state.says}.`, backend && `${backend},`, plural(s.engine.threads, "thread")].filter(Boolean).join(" ") : state.says)}</small>
           </span>
           <Status kind={state.kind}>{state.name}</Status>
-          {engine.state !== "missing" && <button type="button" className="go-btn go-btn-flat go-btn-small" disabled={restarting || engine.state === "starting"} onClick={() => void restart()}>Restart</button>}
+          {engine.state === "missing" ? <button type="button" className="go-btn go-btn-flat go-btn-small" onClick={() => void refreshEngine()}>Look again</button> : <button type="button" className="go-btn go-btn-flat go-btn-small" disabled={restarting || engine.state === "starting"} onClick={() => void restart()}>Restart</button>}
         </div>
         <SliderRow
           title="Thinking for each move" text={`${s.engine.checkedVisits} visits: positions the strong network looks at. More is slower and more reliable`}

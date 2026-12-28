@@ -4,7 +4,7 @@ export type Rules = "japanese" | "korean" | "chinese" | "aga" | "newZealand" | "
 export type Depth = "quick" | "checked";
 export type Phase = "opening" | "middle" | "endgame" | "finished";
 export type Verdict = "best" | "good" | "slack" | "mistake" | "blunder";
-export type SourceKind = "engine" | "board" | "record" | "model";
+export type SourceKind = "engine" | "board" | "model";
 export interface Source { kind: SourceKind; label: string }
 export interface Candidate { point: string; visits: number; winrate: number; score: number; loss: number; pv: string[] }
 export interface Analysis { depth: Depth; network: string; visits: number; winrate: number; score: number; scoreStdev: number; candidates: Candidate[]; ownership: number[]; ownershipStdev: number[] }
@@ -20,7 +20,7 @@ export interface MoveItem { node: number; number: number; color: Color; point: s
 export type ThreadEntry =
   | { id: string; kind: "note"; moveNumber: number; note: Note; canTakeBack: boolean }
   | { id: string; kind: "question"; moveNumber: number; text: string }
-  | { id: string; kind: "answer"; moveNumber: number; text: string; sources: Source[]; model: string; status: "streaming" | "done" | "stopped" | "failed"; error: string | null; dropped: number };
+  | { id: string; kind: "answer"; moveNumber: number; text: string; sources: Source[]; model: string; status: "streaming" | "done" | "stopped" | "failed"; error: string | null; dropped: number; /** Not in English, so only its points and numbers were checked. */ unread?: boolean };
 export interface GameView {
   id: string; kind: GameKind; saved: boolean; info: GameInfo;
   /** Which side the person plays; null when watching a record. */
@@ -39,6 +39,8 @@ export interface GameView {
   revision?: number;
   /** Why the opponent does not move, when it can't. */
   problem?: string | null;
+  /** The file of this game was deleted from the library while the game was open. */
+  removed?: boolean;
 }
 export interface NewGame { size: 9 | 13 | 19; you: Color | "random"; opponentRank: string /* "10k", "1d", "max" */; handicap: number; komi: number; rules: Rules; coach: CoachMode }
 export type CoachMode = "quiet" | "mistakes" | "guided";
@@ -69,5 +71,5 @@ export interface Settings {
 }
 export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null; /** Part of the set that suits this computer. */ recommended?: boolean; /** Who made it and under which licence. */ terms?: string }
 export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[]; /** A strong and a human-like network can be used, installed here or named in the settings. */ checkedAvailable?: boolean; humanAvailable?: boolean }
-export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[]; /** Where to create a key. */ keyUrl?: string | null; /** The end of the saved key, to tell which one it is. */ keyHint?: string | null }
+export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "tooOld" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[]; /** Where to create a key. */ keyUrl?: string | null; /** The end of the saved key, to tell which one it is. */ keyHint?: string | null }
 export interface DownloadProgress { id: string; done: number; total: number | null; state: "running" | "done" | "failed" | "cancelled"; error: string | null }

@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./Icon";
 const LOOK: Record<SourceKind, { icon: IconName; says: string }> = {
   engine: { icon: "cpu", says: "From the engine" },
   board: { icon: "grid", says: "Read from the board" },
-  record: { icon: "scroll", says: "From the game record" },
+
   model: { icon: "bulb", says: "From the model's own knowledge. Not checked by the engine" },
 };
 

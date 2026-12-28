@@ -122,6 +122,7 @@ function ProviderItem({ provider: p, settings: s }: { provider: AiProvider; sett
         {p.state === "ready" && <Status kind="ok">{hasKey ? "Key saved" : "Connected"}</Status>}
         {p.state === "signedOut" && <Status kind="warn">Signed out</Status>}
         {p.state === "missing" && <span className="go-caption go-dim">{local ? "Not found" : "Not installed"}</span>}
+        {p.state === "tooOld" && <Status kind="warn">Too old</Status>}
         {p.state === "noKey" && <button type="button" className="go-btn go-btn-small" aria-label={`Add a key for ${p.name}`} onClick={() => setForm("key")}>Add key</button>}
         {hasKey && <button type="button" className="go-btn go-btn-flat go-btn-small" aria-label={`Replace the key for ${p.name}`} onClick={() => setForm("key")}>Replace</button>}
         {hasKey && <button type="button" className="go-btn go-btn-flat go-btn-icon go-btn-small" aria-label={`Remove the key for ${p.name}`} title="Remove key" onClick={() => setRemoving(true)}><Icon name="trash" /></button>}
@@ -135,6 +136,7 @@ function ProviderItem({ provider: p, settings: s }: { provider: AiProvider; sett
           <Command text={plan.signIn} />
         </div>
       )}
+      {plan && p.state === "tooOld" && <div className="view-under"><span>{p.detail}</span></div>}
       {plan && p.state === "signedOut" && (
         <div className="view-under"><span>Run this in a terminal to sign in, then come back.</span><Command text={plan.signIn} /></div>
       )}

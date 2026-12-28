@@ -4,6 +4,12 @@ import { FAR, hint, mainLine, play, retryOpponent, set, step, undo, useStore } f
 import type { Color, GameView } from "../lib/types";
 import { Icon } from "./Icon";
 
+/** Why the opponent does not move. On a line of its own, so that all of it can be read. */
+export function Problem({ view }: { view: GameView }) {
+  if (!view.problem || view.ended) return null;
+  return <div className="stage-line problem" role="alert"><Icon name="alert" /><span title={view.problem}>{view.problem}</span><button className="go-btn go-btn-small" onClick={retryOpponent}>Try again</button></div>;
+}
+
 export function PlayerBar({ view, color, children }: { view: GameView; color: Color; children?: ReactNode }) {
   const { info } = view;
   const name = color === "black" ? info.black : info.white;
@@ -16,9 +22,7 @@ export function PlayerBar({ view, color, children }: { view: GameView; color: Co
       <i className={`go-stone go-stone-${color === "black" ? "b" : "w"} big`} title={color === "black" ? "Black" : "White"} />
       <b className="go-ellipsis">{name || (color === "black" ? "Black" : "White")}</b>
       <span className="go-dim go-ellipsis">{(theirs && view.opponent) || rankText(rank)}</span>
-      {theirs && view.problem && !view.ended && (
-        <span className="problem" role="alert"><Icon name="alert" /><span className="go-ellipsis" title={view.problem}>{view.problem}</span><button className="go-btn go-btn-small" onClick={retryOpponent}>Try again</button></span>
-      )}
+
       <span className="go-turn">{theirs && view.thinking ? "Thinking" : "To play"}</span>
       {children ? <>{captured}<span className="go-spacer" />{children}</> : <><span className="go-spacer" />{captured}</>}
     </div>

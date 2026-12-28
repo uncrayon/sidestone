@@ -8,9 +8,9 @@ const VISIT_NAMES: Record<number, string> = { 20: "Fast", 40: "Normal", 80: "Car
 export const visitSteps = (now: number) => (VISITS.includes(now) ? VISITS : [...VISITS, now].sort((a, b) => a - b));
 export const visitText = (n: number) => VISIT_NAMES[n] ?? "Own value";
 
-/** A blunder always costs more than a mistake: moving one limit past the other takes the other along. */
-export function limits(patch: { mistakePoints?: number; blunderPoints?: number }, now: { mistakePoints: number; blunderPoints: number }) {
-  const next = { ...now, ...patch };
+/** A blunder always costs more than a mistake: moving one limit past the other takes the other along. `chosen` is what the person set, not where a limit was pushed. */
+export function limits(patch: { mistakePoints?: number; blunderPoints?: number }, chosen: { mistakePoints: number; blunderPoints: number }) {
+  const next = { ...chosen, ...patch };
   if (next.blunderPoints <= next.mistakePoints) {
     if (patch.blunderPoints !== undefined) next.mistakePoints = Math.max(1, next.blunderPoints - 1);
     else next.blunderPoints = next.mistakePoints + 1;

@@ -60,7 +60,8 @@ li:hover > .view-card-delete, li:focus-within > .view-card-delete { opacity: 1; 
 .view-columns > section + section { flex-basis: 440px; }
 .view-lead { padding-bottom: 6px; }
 .view-stack > .view-lead { margin-bottom: -6px; }
-.view-line-actions { position: sticky; bottom: 0; z-index: 1; display: flex; flex-direction: column; gap: var(--space-s); padding: var(--space-m) 0; background: var(--window-bg); }
+/* Reaches down over the padding of the page, so that no row shows below it. */
+.view-line-actions { position: sticky; bottom: calc(-1 * var(--space-2xl)); z-index: 1; display: flex; flex-direction: column; gap: var(--space-s); margin: 0 -2px calc(-1 * var(--space-2xl)); padding: var(--space-m) 2px var(--space-2xl); background: var(--window-bg); }
 .view-pick { min-height: 46px; }
 .view-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent-bg); }
 .view-pick .go-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -83,6 +84,7 @@ li:hover > .view-card-delete, li:focus-within > .view-card-delete { opacity: 1; 
 .view-provider + .view-provider, .view-provider + .go-row, .go-row + .view-provider { box-shadow: inset 0 1px var(--border); }
 .view-used { padding: 0 8px; font-weight: 700; }
 .view-under, .view-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-s); padding: 0 var(--space-m) var(--space-m) 40px; }
+.view-licence { max-height: 460px; margin: 0; overflow: auto; padding: var(--space-m); border-radius: var(--radius-card); background: var(--card-bg); box-shadow: var(--shadow-card); font-family: var(--font-mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
 .view-command { display: flex; align-items: center; gap: var(--space-s); padding: 3px 3px 3px var(--space-m); border-radius: var(--radius-button); background: var(--view-bg); box-shadow: inset 0 0 0 1px var(--border); }
 .view-command code { font-family: var(--font-mono); font-size: 13px; user-select: all; -webkit-user-select: all; }
 .view-form { align-items: stretch; }

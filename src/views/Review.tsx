@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/backend";
-import { rankText, toXY } from "../lib/board";
+import { isLive, rankText, toXY } from "../lib/board";
 import { parseRich } from "../lib/rich";
 import { toast, useStore } from "../lib/store";
 import type { GameView, Review as Findings } from "../lib/types";
@@ -72,7 +72,7 @@ function subtitle({ info, you, lineLength }: GameView): string {
   return [sides, sizeText(info.size), plural(lineLength, "move")].join(" · ");
 }
 
-export default function Review({ onBack, onGoto }: { onBack: () => void; onGoto: (moveNumber: number) => void }) {
+export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; onGoto: (moveNumber: number) => void; onTry: (moveNumber: number) => void }) {
   const game = useStore((s) => s.game);
   const engine = useStore((s) => s.engine);
   const { review, error, retry } = useReview(game);
@@ -129,7 +129,7 @@ export default function Review({ onBack, onGoto }: { onBack: () => void; onGoto:
           <>
             <Turns line={game.line} review={review} onGoto={onGoto} />
             {review.analysed > 0 && <Summary review={review} running={running} />}
-            <Again game={game} review={review} running={running} onGoto={onGoto} />
+            <Again game={game} review={review} running={running} onGoto={onGoto} onTry={onTry} />
           </>
         )}
       </div>
@@ -158,7 +158,7 @@ const Tile = ({ label, title, text }: { label: string; title: string; text: stri
   <div className="go-note view-tile"><span className="go-dim go-caption">{label}</span><b>{title}</b><span className="go-caption go-dim">{text}</span></div>
 );
 
-function Again({ game, review, running, onGoto }: { game: GameView; review: Findings; running: boolean; onGoto: (move: number) => void }) {
+function Again({ game, review, running, onGoto, onTry }: { game: GameView; review: Findings; running: boolean; onGoto: (move: number) => void; onTry: (move: number) => void }) {
   const { moves } = review;
   if (moves.length === 0) {
     if (running) return null;
@@ -180,7 +180,8 @@ function Again({ game, review, running, onGoto }: { game: GameView; review: Find
                 <span className="view-again-head">{note.verdict && <VerdictChip verdict={note.verdict} loss={move?.loss} />}<b className="go-num">Move {moveNumber}{move && ` · ${move.point}`}</b></span>
                 <NoteText text={note.text} />
                 <span className="go-note-actions">
-                  <button type="button" className="go-btn go-btn-small" onClick={() => onGoto(moveNumber - 1)}><Icon name="undo" />Try again from here</button>
+                  {/* While the game goes on, nothing else can be played on its board. */}
+                  {!isLive(game) && <button type="button" className="go-btn go-btn-small" onClick={() => onTry(moveNumber)}><Icon name="undo" />Try again from here</button>}
                   <button type="button" className="go-btn go-btn-flat go-btn-small" onClick={() => onGoto(moveNumber)}><Icon name="chat" />Ask about it</button>
                 </span>
               </div>

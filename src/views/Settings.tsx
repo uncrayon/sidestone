@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { Icon, type IconName } from "../components/Icon";
+import { About } from "../components/settings/About";
 import { Coaching } from "../components/settings/Coaching";
 import { EnginePage } from "../components/settings/EnginePage";
 import { Look } from "../components/settings/Look";
@@ -8,12 +9,13 @@ import { ModelsPage } from "../components/settings/ModelsPage";
 import { useEscape } from "../components/settings/parts";
 import "./views.css";
 
-export type Section = "coaching" | "engine" | "models" | "look";
+export type Section = "coaching" | "engine" | "models" | "look" | "about";
 const SECTIONS: { id: Section; name: string; icon: IconName }[] = [
   { id: "coaching", name: "Coaching", icon: "bulb" },
   { id: "look", name: "Board and appearance", icon: "layers" },
   { id: "engine", name: "Engine", icon: "cpu" },
   { id: "models", name: "Models", icon: "chat" },
+  { id: "about", name: "About and licences", icon: "scroll" },
 ];
 
 const known = (id: string | undefined) => SECTIONS.find((s) => s.id === id)?.id;
@@ -44,7 +46,8 @@ export default function Settings({ section, onClose }: { section?: string; onClo
             : at === "coaching" ? <Coaching settings={settings} />
             : at === "look" ? <Look settings={settings} />
             : at === "engine" ? <EnginePage settings={settings} engine={engine} />
-            : <ModelsPage settings={settings} />}
+            : at === "models" ? <ModelsPage settings={settings} />
+            : <About />}
         </div>
       </main>
     </div>

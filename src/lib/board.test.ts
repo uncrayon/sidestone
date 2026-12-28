@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardBefore, dateText, emptyBoard, handicapPoints, lead, place, playOut, resultText, shownLayers, toPoint, toXY } from "./board";
+import { boardBefore, costly, dateText, emptyBoard, handicapPoints, lead, place, playOut, resultText, shownLayers, toPoint, toXY } from "./board";
 import type { Color, GameView, MoveItem, Settings } from "./types";
 
 const put = (size: number, moves: string[]) =>
@@ -83,4 +83,16 @@ it("reads results, dates and scores the way records write them", () => {
   expect(["B+R", "W+T", "B+2.50", "W+", "0", "?"].map(resultText)).toEqual(["Black won by resignation", "White won on time", "Black won by 2.5", "White won", "Draw", ""]);
   expect(["1846-09-11,14,15", "1846-09", "1846", "summer 1846"].map(dateText)).toEqual(["11 September 1846", "September 1846", "1846", "summer 1846"]);
   expect([3.66, -0.4, 0.04].map(lead)).toEqual(["B+3.7", "W+0.4", "Even"]);
+});
+
+it("marks a bad reply as a chance, and only the person's own stone as a mistake", () => {
+  const move = (color: Color, point: string, verdict: MoveItem["verdict"]) => ({ color, point, verdict }) as MoveItem;
+  const game = (line: MoveItem[], over: Partial<GameView> = {}) =>
+    ({ kind: "play", ended: false, you: "black", moveNumber: line.length, line, info: { size: 9 }, board: "X".repeat(81), ...over }) as unknown as GameView;
+  const theirs = [move("black", "C3", "good"), move("white", "E5", "blunder")];
+  expect(costly(game(theirs))).toEqual({ mistake: null, chance: "E5" });
+  expect(costly(game([move("black", "C3", "mistake"), move("white", "E5", "blunder")]))).toEqual({ mistake: "C3", chance: "E5" });
+  // In a record nobody is "you".
+  expect(costly(game(theirs, { kind: "record", you: null }))).toEqual({ mistake: "E5", chance: null });
+  expect(costly(game(theirs, { board: ".".repeat(81) }))).toEqual({ mistake: null, chance: null });
 });

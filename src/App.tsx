@@ -10,7 +10,7 @@ import { phaseName } from "./components/PositionPanel";
 import { inTauri } from "./lib/backend";
 import { dateText, isLive, resultText } from "./lib/board";
 import { platform } from "./lib/platform";
-import { go, gotoMove, openGame, refreshProviders, refreshSettings, resign, set, showCoach, start, toast, useStore, type Screen } from "./lib/store";
+import { go, gotoInGame, openGame, refreshProviders, refreshSettings, resign, set, showCoach, start, toast, tryAgain, useStore, type Screen } from "./lib/store";
 import type { GameView as Game } from "./lib/types";
 import GameView, { type Panes } from "./views/GameView";
 
@@ -83,8 +83,7 @@ function titles(screen: Screen, game: Game | null): [string, string] {
   if (screen.name in names) return ["Sidestone", names[screen.name as keyof typeof names]];
   if (!game) return ["Sidestone", ""];
   const { info } = game;
-  const sides = [info.white || "White", info.black || "Black"];
-  const title = (game.you === "black" || (game.kind === "play" && game.you === null) ? sides.reverse() : sides).join(" vs ");
+  const title = `${info.black || "Black"} vs ${info.white || "White"}`;
   if (screen.name === "review") return [title, "Review"];
   const move = `Move ${game.moveNumber}`;
   const parts = isLive(game)
@@ -158,12 +157,12 @@ export default function App() {
     library: <Library onOpen={openGame} onFind={() => go({ name: "find" })} onNewGame={() => set({ dialog: "newGame" })} />,
     find: <FindGames onBack={() => go({ name: "library" })} onOpen={openGame} />,
     settings: <Settings section={screen.name === "settings" ? screen.section : undefined} onClose={closeSettings} />,
-    review: <Review onBack={home} onGoto={(n) => { home(); gotoMove(n); }} />,
+    review: <Review onBack={home} onGoto={(n) => { home(); void gotoInGame(n); }} onTry={(n) => { home(); void tryAgain(n); }} />,
     firstRun: <FirstRun onDone={() => { localStorage.setItem("sidestone.welcomed", "yes"); void refreshSettings(); void refreshProviders(); home(); }} />,
   };
 
   return (
-    <div className="app" data-platform={platform}>
+    <div className="app" data-platform={platform} data-screen={screen.name}>
       <HeaderBar
         title={title} subtitle={subtitle} start={start_}
         end={<>{onGame && anchor("layers", "layers", "Layers on the board", !game)}{onGame && paneButton("coach", "chat", unread ? "Coach, new note" : "Coach", unread)}{screen.name !== "firstRun" && anchor("menu", "menu", "Main menu")}</>}

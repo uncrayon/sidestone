@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/backend";
 import { Board } from "../components/Board";
 import { Coach } from "../components/Coach";
-import { PlayActions, PlayerBar } from "../components/PlayerBar";
+import { PlayActions, PlayerBar, Problem } from "../components/PlayerBar";
 import { gameTitle, unfinished } from "../components/library/GameCard";
+import { Icon } from "../components/Icon";
 import { PositionPanel } from "../components/PositionPanel";
 import { Transport, togglePlaying } from "../components/Transport";
-import { boardBefore, colorName, emptyBoard, isLive, other, playOut, resultText, shownLayers, stoneNumbers, toXY } from "../lib/board";
+import { boardBefore, colorName, costly, emptyBoard, isLive, other, playOut, resultText, shownLayers, stoneNumbers } from "../lib/board";
 import { replayStep } from "../lib/replay";
-import { FAR, get, go, hint as nextHint, openGame, play, set, showCoach, step, undo, useStore, type AppState } from "../lib/store";
+import { FAR, get, go, hint as nextHint, openGame, play, saveGame, set, showCoach, step, undo, useStore, type AppState } from "../lib/store";
 import type { GameView as Game, LibraryGame, Settings } from "../lib/types";
 
 /** Keys belong to a text field, an open menu or a dialog before they belong to the game. */
@@ -76,7 +77,14 @@ function useReplay(view: Game, settings: Settings, playing: boolean) {
       return;
     }
     const timer = setTimeout(() => void step(1), next);
-    return () => clearTimeout(timer);
+    // Longer than the person asked for: say why.
+    const wait = settings.replaySeconds * 1000 - (Date.now() - since);
+    const say = next > wait ? setTimeout(() => set({ checking: true }), Math.max(0, wait)) : undefined;
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(say);
+      if (get().checking) set({ checking: false });
+    };
   }, [playing, view.node, view.moveNumber, view.lineLength, here?.key, here?.verdict, canCheck, settings.replaySeconds, settings.stopAtKeyMoves]);
 }
 
@@ -142,10 +150,7 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
   const areas = shown.opportunities ? [...(view.facts?.opportunities ?? [])] : [];
   if (hint?.area && !areas.some((a) => a.center === hint.area!.center)) areas.push(hint.area);
   const quiet = live && settings.coach === "quiet";
-  // The opponent may have answered already, so the stone before the last one counts too.
-  const wrong = quiet || !layers.mistakes ? undefined : view.line.slice(Math.max(0, view.moveNumber - 2), view.moveNumber).reverse().find((m) => m.verdict === "mistake" || m.verdict === "blunder");
-  const wrongAt = wrong && toXY(wrong.point, size);
-  const wrongStands = wrongAt && view.board[wrongAt.y * size + wrongAt.x] !== ".";
+  const { mistake, chance } = quiet || !layers.mistakes ? { mistake: null, chance: null } : costly(view);
 
   const looking = live && !view.variation && view.moveNumber < view.lineLength;
   const canPlay = live ? !looking && view.toPlay === view.you : true;
@@ -158,14 +163,15 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
     <main className="go-canvas" aria-label="Board">
       <div className="stage" data-kind={live ? "play" : "replay"}>
         <PlayerBar view={view} color={top} />
+        <Problem view={view} />
         {line ? (
-          <Board board={line.board} size={size} label={`${label} Showing a possible continuation.`} numbers={line.numbers} coordinates={layers.coordinates} className="previewing" />
+          <Board keyboard board={line.board} size={size} label={`${label} Showing a possible continuation.`} numbers={line.numbers} coordinates={layers.coordinates} className="previewing" />
         ) : (
           <Board
             board={view.board} size={size} label={label} lastMove={last} coordinates={layers.coordinates} koPoint={view.koPoint} toPlay={view.toPlay} numbers={numbers}
             ownership={shown.territory ? view.analysis?.ownership : null} areas={areas} ideas={ideas}
             danger={shown.danger && !quiet ? view.facts?.groups.filter((g) => g.status === "atari" || g.status === "weak") : undefined}
-            mistake={wrongStands ? wrong.point : null} spot={overlay && "spot" in overlay ? overlay.spot : null}
+            mistake={mistake} chance={chance} keyboard spot={overlay && "spot" in overlay ? overlay.spot : null}
             onPlay={canPlay ? play : undefined}
           />
         )}
@@ -173,6 +179,9 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
           <PlayerBar view={view} color={other(top)}>{live && <PlayActions view={view} territory={shown.territory} />}</PlayerBar>
           {!live && <Transport view={view} />}
         </div>
+        {view.removed && (
+          <div className="stage-line" role="status"><Icon name="alert" /><span>This game was deleted from the library. It is no longer saved.</span><button className="go-btn go-btn-small" onClick={saveGame}>Save it again</button></div>
+        )}
       </div>
       <p className="sr-only" aria-live="polite">{news}</p>
     </main>

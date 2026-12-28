@@ -76,7 +76,7 @@ export const api = {
   gameSave: () => call<string>("game_save"),
   gameReview: () => call<Review>("game_review"),
   gameSgf: () => call<string>("game_sgf"),
-  gameExport: (path: string) => call<void>("game_export", { path }),
+  gameExport: (path: string) => call<string>("game_export", { path }),
   chatAsk: (text: string) => call<string>("chat_ask", { text }),
   chatStop: () => call<void>("chat_stop"),
   libraryList: (query: LibraryQuery) => call<LibraryPage>("library_list", { query }),
@@ -103,7 +103,7 @@ export const api = {
 /** File windows. In a plain browser there are none: opening returns nothing, saving uses the given name. */
 export async function pickGameFiles(): Promise<string[]> {
   if (!inTauri) return ["/home/me/games/club-night.sgf"].filter(() => import.meta.env.DEV);
-  const picked = await open({ multiple: true, title: "Import games", filters: [{ name: "Go games", extensions: ["sgf", "zip"] }] });
+  const picked = await open({ multiple: true, title: "Import games", filters: [{ name: "Go games", extensions: ["sgf"] }] });
   return picked === null ? [] : Array.isArray(picked) ? picked : [picked];
 }
 export async function pickFolder(): Promise<string | null> {

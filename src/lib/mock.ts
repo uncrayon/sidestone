@@ -30,23 +30,29 @@ let settings: Settings = {
   engine: { path: null, config: null, quickNetwork: null, strongNetwork: null, humanNetwork: null, checkedVisits: 40, threads: 4 },
   ai: { provider: "claude", model: null, explainNotes: true },
 };
+// As in crates/engine/src/assets.rs, for Linux without a graphics card.
+const KATAGO = "KataGo by David J Wu and contributors, MIT licence";
+const NETWORK = "KataGo network by David J Wu, KataGo Neural Network License (MIT terms)";
 const engine: EngineStatus = {
-  state: params.has("first") ? "missing" : "ready", version: "1.16.4", backend: "CPU (Eigen AVX2)", message: null,
+  state: params.has("first") ? "missing" : "ready", version: "1.19.0", backend: "Eigen AVX2", message: null,
   assets: [
-    { id: "katago", kind: "engine", role: "engine", name: "KataGo 1.16.4", text: "Judges the moves. Runs on this computer.", bytes: 12_400_000, installed: true, available: true, reason: null },
-    { id: "katago-cuda", kind: "engine", role: "engine", name: "KataGo for NVIDIA cards", text: "Much faster with a recent graphics card.", bytes: 212_000_000, installed: false, available: false, reason: "No NVIDIA card was found." },
-    { id: "b6c96", kind: "network", role: "quick", name: "Quick network", text: "Draws the graph and the territory at once.", bytes: 3_700_000, installed: true, available: true, reason: null },
-    { id: "b18", kind: "network", role: "strong", name: "Strong network", text: "Checks a move before the coach says anything about it.", bytes: 97_000_000, installed: true, available: true, reason: null },
-    { id: "human", kind: "network", role: "human", name: "Human-like network", text: "Lets Sidestone play like a person of a chosen rank.", bytes: 99_000_000, installed: false, available: true, reason: null },
+    { id: "engine-opencl", kind: "engine", role: "engine", name: "KataGo for graphics cards", text: "Fastest. Needs a graphics card with an OpenCL driver. The first start tunes the card and can take several minutes.", bytes: 43_872_420, installed: false, available: true, reason: null, recommended: false, terms: KATAGO },
+    { id: "engine-cpu-avx2", kind: "engine", role: "engine", name: "KataGo for recent processors", text: "Runs without a graphics card. Works on most computers made since 2014.", bytes: 43_073_282, installed: true, available: true, reason: null, recommended: true, terms: KATAGO },
+    { id: "engine-cpu", kind: "engine", role: "engine", name: "KataGo for older processors", text: "Runs on any 64-bit computer. The slowest choice.", bytes: 43_020_098, installed: false, available: true, reason: null, recommended: false, terms: KATAGO },
+    { id: "network-quick", kind: "network", role: "quick", name: "Quick network", text: "Draws the score graph and the territory at once. Small and rough: it never blames a move.", bytes: 4_967_720, installed: true, available: true, reason: null, recommended: true, terms: NETWORK },
+    { id: "network-strong", kind: "network", role: "strong", name: "Strong network", text: "Judges your moves. Needed for mistakes, hints and reviews. Without a graphics card it takes a few seconds a move, and a whole game takes many minutes.", bytes: 97_898_094, installed: true, available: true, reason: null, recommended: true, terms: NETWORK },
+    { id: "network-human", kind: "network", role: "human", name: "Human network", text: "Plays like a person of the rank you choose, from 20 kyu to 9 dan. Needed to play against a rank.", bytes: 99_066_230, installed: false, available: true, reason: null, recommended: true, terms: NETWORK },
   ],
 };
 engine.humanAvailable = false;
 if (params.has("first")) for (const a of engine.assets) a.installed = false;
 const providers: AiProvider[] = [
-  { id: "claude", name: "Claude", kind: "plan", state: "ready", detail: "Your plan", models: [{ id: "fast", name: "Fast" }, { id: "balanced", name: "Balanced" }, { id: "deep", name: "Thorough" }] },
-  { id: "codex", name: "Codex", kind: "plan", state: "signedOut", detail: "Run codex login in a terminal, then come back.", models: [] },
-  { id: "anthropic", name: "Anthropic API", kind: "key", state: "noKey", detail: null, models: [] },
-  { id: "openrouter", name: "OpenRouter", kind: "key", state: "noKey", detail: null, models: [] },
+  { id: "claude", name: "Claude", kind: "plan", state: "ready", detail: "Uses your Claude plan through Claude Code", models: [{ id: "sonnet", name: "Claude Sonnet" }, { id: "opus", name: "Claude Opus" }, { id: "haiku", name: "Claude Haiku" }] },
+  { id: "codex", name: "ChatGPT", kind: "plan", state: "signedOut", detail: "Uses your ChatGPT plan. Run `codex login` in a terminal to sign in.", models: [] },
+  { id: "aistudio", name: "Google AI Studio", kind: "key", state: "noKey", detail: null, models: [], keyUrl: "https://aistudio.google.com/apikey" },
+  { id: "openrouter", name: "OpenRouter", kind: "key", state: "noKey", detail: null, models: [], keyUrl: "https://openrouter.ai/settings/keys" },
+  { id: "deepseek", name: "DeepSeek", kind: "key", state: "noKey", detail: null, models: [], keyUrl: "https://platform.deepseek.com/api_keys" },
+  { id: "local", name: "Local or other address", kind: "key", state: "missing", detail: "No model server was found on this computer. Start Ollama or LM Studio, or give an address.", models: [] },
 ];
 
 // --- games ---
@@ -119,7 +125,7 @@ function shusakuGame(): Game {
   const g = make("shusaku", "record", shusakuInfo, data.shusaku.moves, data.shusaku.turns);
   g.at = [...g.main].find((n) => g.nodes[n].depth === 127)!;
   judge(g, 127, "good", 0.9);
-  g.thread = [{ id: "s127", kind: "note", moveNumber: 127, canTakeBack: false, note: { moveNumber: 127, verdict: null, title: "Black K11", text: "One stone in the open centre that faces four directions: it helps the four stones below, leans on White's right side, and limits the top.", sources: [{ kind: "record", label: "The ear-reddening move" }, { kind: "engine", label: "KataGo · B+0.9 to W+0.4" }, { kind: "board", label: "No contact with any stone" }] } }];
+  g.thread = [{ id: "s127", kind: "note", moveNumber: 127, canTakeBack: false, note: { moveNumber: 127, verdict: null, title: "Black K11", text: "One stone in the open centre that faces four directions: it helps the four stones below, leans on White's right side, and limits the top.", sources: [{ kind: "engine", label: "KataGo · B+0.9 to W+0.4" }, { kind: "board", label: "No contact with any stone" }] } }];
   return g;
 }
 
@@ -310,11 +316,19 @@ function openGame(id: string): Game {
   if (g.kind === "record") g.at = 0;
   return g;
 }
+// A few from crates/library/src/packs.rs.
 const packs: Pack[] = [
-  ["shusaku", "Honinbo Shusaku", "Games from 1837 to 1862", 232_000, 470, true], ["go-seigen", "Go Seigen", "Games from 1928 on", 434_000, 880, false],
-  ["alphago", "AlphaGo", "With Lee Sedol, Ke Jie and itself", 392_000, 130, false], ["dosaku", "Honinbo Dosaku", "17th century", 65_000, 150, false],
-  ["nine", "9×9 professional games", "Short, good for tactics", 81_000, 200, false], ["all", "Whole database", "About 100,000 games", 48_000_000, null, false],
-].map(([id, name, text, bytes, games, installed]) => ({ id, name, text, bytes, games, installed, source: "CWI Amsterdam", terms: "Free for personal use" }) as Pack);
+  ["shusaku", "Honinbo Shusaku", "Japan's most admired player of the 19th century, 1839 to 1862", 231_723, 470, true],
+  ["go_seigen", "Go Seigen", "The strongest player of the 20th century to many, 1926 to 1989", 433_768, 891, false],
+  ["alphago", "AlphaGo", "Against Lee Sedol, Ke Jie and itself, 2015 to 2017", 392_186, 221, false],
+  ["dosaku", "Honinbo Dosaku", "The 17th century, when modern opening play began", 65_377, 156, false],
+  ["9x9", "9×9 professional games", "Short games, good for tactics", 80_715, 517, false],
+  ["honinbo", "Honinbo title", "The oldest title in Japan, 1939 to 2026", 3_022_008, 6404, false],
+  ["all", "Whole database", "Everything above and much more, 17th century to today", 48_423_003, 95_000, false],
+].map(([id, name, text, bytes, games, installed]) => ({
+  id, name, text, bytes, games, installed, source: "Andries Brouwer's Go database, CWI Amsterdam (homepages.cwi.nl/~aeb/go/games)",
+  terms: "The collector claims no rights to these games. That is his statement, not a licence.",
+}) as Pack);
 const ogs: OgsGame[] = Array.from({ length: 24 }, (_, i) => ({ id: 70000 + i, black: i % 2 ? "stone_reader" : `player ${i + 3}`, white: i % 2 ? `player ${i + 3}` : "stone_reader", blackRank: "11k", whiteRank: "12k", date: `2026-12-${String(24 - i).padStart(2, "0")}`, size: i % 5 === 2 ? 9 : 19, handicap: i % 4 === 3 ? 3 : 0, result: ["W+R", "B+5.5", "B+R", "W+T", "B+12.5"][i % 5], inLibrary: i === 1 }));
 
 const running = new Map<string, boolean>();
@@ -402,7 +416,7 @@ const commands: Record<string, (a: never) => unknown> = {
     ],
   }),
   game_sgf: () => "(;GM[1]FF[4])",
-  game_export: () => null,
+  game_export: ({ path }: { path: string }) => path,
   chat_ask: ({ text }: { text: string }) => {
     const g = need();
     const id = uid();
@@ -456,7 +470,7 @@ const commands: Record<string, (a: never) => unknown> = {
     const a = engine.assets.find((x) => x.id === id)!;
     void download(id, a.bytes, () => {
       a.installed = true;
-      if (engine.assets.filter((x) => ["katago", "b6c96", "b18"].includes(x.id)).every((x) => x.installed)) engine.state = "ready";
+      if (engine.assets.filter((x) => ["engine-cpu-avx2", "network-quick", "network-strong"].includes(x.id)).every((x) => x.installed)) engine.state = "ready";
       emit("engine://status", engine);
     });
   },

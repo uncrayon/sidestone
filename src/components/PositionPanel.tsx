@@ -1,8 +1,9 @@
 import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 import { colorName, isLive, lead, type Shown } from "../lib/board";
 import { get, go, gotoMove, set, step, useStore } from "../lib/store";
-import type { GameView, GroupFact, MoveItem, Phase } from "../lib/types";
+import type { GameView, MoveItem, Phase } from "../lib/types";
 import { Icon } from "./Icon";
+import { groupTitle, yours } from "../lib/suggest";
 import { VERDICTS } from "./MoveNote";
 import { ScoreGraph } from "./ScoreGraph";
 
@@ -25,10 +26,6 @@ function Chance({ letter, danger, title, text, point }: { letter: string; danger
   );
 }
 
-function groupTitle(g: GroupFact, you: GameView["you"]): string {
-  const whose = g.color === you ? "Your" : `${colorName(g.color)}'s`;
-  return `${whose} ${g.stones.length === 1 ? "stone" : "group"} at ${g.stones[0]} ${g.status === "atari" ? "is in atari" : "is weak"}`;
-}
 
 const MoveRow = memo(function MoveRow({ move, current, first }: { move: MoveItem; current: boolean; first: boolean }) {
   const look = move.verdict && move.verdict !== "good" ? VERDICTS[move.verdict] : null;
@@ -135,7 +132,7 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
       {areas.length > 0 && (
         <section className="go-section spaced">
           <h2 className="go-group-label">{f?.phase === "endgame" ? "Borders still open" : "Worth a look"}</h2>
-          {areas.map((a) => <Chance key={a.label} letter={a.label} title={a.name} text={a.text} point={a.center} />)}
+          {areas.map((a) => <Chance key={a.label} letter={a.label} title={a.name} text={yours(a.text, view.you)} point={a.center} />)}
         </section>
       )}
       {groups.length > 0 && (

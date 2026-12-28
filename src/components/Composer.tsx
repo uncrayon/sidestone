@@ -36,7 +36,7 @@ export function Composer({ view }: { view: GameView }) {
     <>
       {canSend && !text && (
         <div className="go-suggest">
-          {suggestions(view).map((s) => <button key={s} className="go-btn go-btn-small" onClick={() => send(s)}>{s}</button>)}
+          {suggestions(view, settings?.coach).map((s) => <button key={s} className="go-btn go-btn-small" onClick={() => send(s)}>{s}</button>)}
         </div>
       )}
       <form className="go-composer" onSubmit={(e) => { e.preventDefault(); void send(text); }}>

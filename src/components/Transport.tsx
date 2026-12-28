@@ -1,7 +1,8 @@
-import { FAR, go, mainLine, saveSettings, set, step, useStore } from "../lib/store";
+import { FAR, go, gotoInGame, mainLine, saveSettings, set, step, useStore } from "../lib/store";
 import type { GameView } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 import { ScoreGraph } from "./ScoreGraph";
+import { tryText } from "../lib/tries";
 
 const SPEEDS = [1, 3, 10];
 
@@ -15,6 +16,9 @@ export async function togglePlaying(view: GameView, playing: boolean) {
 /** Stepping through a game that is over, by hand or by itself. */
 export function Transport({ view }: { view: GameView }) {
   const playing = useStore((s) => s.playing);
+  const checking = useStore((s) => s.checking);
+  const trying = useStore((s) => s.trying);
+  const canCheck = useStore((s) => s.engine?.state === "ready" && s.engine.checkedAvailable !== false);
   const settings = useStore((s) => s.settings);
   if (!settings) return null;
   const { replaySeconds, stopAtKeyMoves } = settings;
@@ -25,13 +29,22 @@ export function Transport({ view }: { view: GameView }) {
   );
   return (
     <div className="replay">
-      {view.variation ? (
+      {trying ? (
+        <div className="variation" role="status">
+          <span>{tryText(trying, view, canCheck)}</span>
+          {view.variation && <button className="go-btn go-btn-small" onClick={() => gotoInGame(trying.number - 1)}><Icon name="undo" />Try another</button>}
+          <button className="go-btn go-btn-flat go-btn-small" onClick={async () => { await mainLine(); set({ trying: null }); }}><Icon name="back" />Back to the game</button>
+        </div>
+      ) : view.variation ? (
         <div className="variation" role="status">
           <span><b>You are trying your own moves.</b> The game itself has not changed.</span>
           <button className="go-btn go-btn-small" onClick={mainLine}><Icon name="back" />Back to the game</button>
         </div>
       ) : (
-        <ScoreGraph view={view} height={50} />
+        <div className="graph-place">
+          <ScoreGraph view={view} height={50} />
+          {checking && <span className="go-caption checking" role="status"><Icon name="spinner" />Checking this move</span>}
+        </div>
       )}
       <div className="go-transport">
         {jump("first", "First move", -FAR)}

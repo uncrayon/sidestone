@@ -90,7 +90,16 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .stage { --chrome: 116px; --side: max(180px, min(100cqw - 48px, 100cqh - var(--chrome), 1000px)); --bar: max(var(--side), min(100cqw - 24px, 660px)); display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-s); min-height: 0; padding: var(--space-m) 0; box-sizing: border-box; }
 .stage[data-kind="replay"] { --chrome: 218px; }
 .stage[data-kind="empty"] { --chrome: 90px; }
-.stage > .go-player, .under { flex: none; width: var(--bar); }
+.stage > .go-player, .under, .stage-line { flex: none; width: var(--bar); }
+.stage:has(.stage-line) { --chrome: 172px; }
+.stage:has(.stage-line ~ .stage-line) { --chrome: 228px; }
+.stage[data-kind="replay"]:has(.stage-line) { --chrome: 274px; }
+.stage-line { display: flex; align-items: center; gap: var(--space-s); box-sizing: border-box; height: 48px; padding: 0 var(--space-m); border-radius: var(--radius-s); background: var(--accent-tint); font-size: 13px; line-height: 18px; }
+.stage-line > span { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.stage-line .go-icon, .stage-line .go-btn { flex: none; }
+.stage-line.problem { color: var(--verdict-blunder); }
+.graph-place { position: relative; }
+.checking { position: absolute; bottom: 4px; left: 4px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--osd-bg); color: var(--osd-fg); }
 .board { flex: none; width: var(--side); height: var(--side); border-radius: var(--radius-board); outline: none; }
 .board:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .board .go-board { width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
@@ -114,6 +123,7 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .go-badge-disc + .go-mark-text { font-size: 0.42px; }
 .go-ring-danger[data-status="weak"] { stroke-dasharray: 0.16 0.12; }
 .ko-mark { fill: none; stroke: var(--board-ink); stroke-width: 0.05; }
+.chance-ring { fill: none; stroke: var(--mark-idea); stroke-width: 0.07; stroke-dasharray: 0.2 0.14; }
 .spot-ring { fill: rgba(10, 90, 73, 0.16); stroke: var(--mark-idea); stroke-width: 0.1; }
 .cursor rect { fill: none; stroke: #ffffff; stroke-width: 0.14; }
 .cursor rect + rect { stroke: var(--mark-idea); stroke-width: 0.07; }
@@ -154,6 +164,8 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .picker-note { padding: 6px var(--space-m); }
 
 /* Messages */
+/* On the board, below the header: at the bottom it would lie over the buttons of the game or the replay. */
+.app[data-screen="game"] .toast-place { top: calc(var(--headerbar-height) + 6px); bottom: auto; }
 .toast-place { position: absolute; right: 0; bottom: 24px; left: 0; z-index: 30; display: flex; justify-content: center; pointer-events: none; }
 .toast { display: flex; align-items: center; gap: var(--space-m); max-width: min(560px, calc(100vw - 32px)); padding: 8px 8px 8px var(--space-l); border-radius: var(--radius-card); background: #101414; color: #ffffff; box-shadow: var(--shadow-popover); pointer-events: auto; }
 .toast button { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-pill); background: rgba(255, 255, 255, 0.12); color: inherit; }
@@ -174,5 +186,5 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
   *, *::before, *::after { transition: none !important; }
   .go-spin { animation-duration: 3s; }
 }
-.go-player .problem { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--verdict-blunder); }
+
 .nowrap { white-space: nowrap; }

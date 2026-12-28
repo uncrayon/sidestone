@@ -26,6 +26,10 @@ export interface AppState {
   /** The T key: shows or hides territory whatever the layers say. Null follows the layers. */
   territory: boolean | null;
   playing: boolean;
+  /** The replay waits for the engine to look at the move on the board. */
+  checking: boolean;
+  /** The move from the review that the person wants to play better. */
+  trying: { number: number; point: string; loss: number | null } | null;
   /** The coach's pane is open. A hint opens it, because that is where its text is. */
   coachOpen: boolean;
   /** The text of answers that are still being written, by entry id. */
@@ -36,7 +40,7 @@ export interface AppState {
 
 let state: AppState = {
   screen: { name: "game" }, game: null, settings: null, engine: null, providers: [], hint: null, hintBusy: false, better: {}, settled: [],
-  preview: null, territory: null, playing: false, coachOpen: true, deltas: {}, dialog: null, toast: null,
+  preview: null, territory: null, playing: false, checking: false, trying: null, coachOpen: true, deltas: {}, dialog: null, toast: null,
 };
 const listeners = new Set<() => void>();
 
@@ -77,14 +81,17 @@ async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
 export function receive(game: GameView | null) {
   const old = state.game;
   if (!game || !old || game.id !== old.id) {
-    set({ game, hint: null, better: {}, settled: [], preview: null, territory: null, playing: false, deltas: {} });
+    set({ game, hint: null, better: {}, settled: [], preview: null, territory: null, playing: false, trying: null, deltas: {} });
     return;
   }
   if ((game.revision ?? 0) < (old.revision ?? 0)) return;
   if (game.node === old.node) return set({ game });
   // A move that was taken back takes its better move with it.
   const better = Object.fromEntries(Object.entries(state.better).filter(([n]) => Number(n) <= game.lineLength));
-  set({ game, hint: null, preview: null, better });
+  // Somewhere else in the game, the task is over.
+  const { trying } = state;
+  const still = trying && (game.moveNumber === trying.number - 1 || (game.variation && game.moveNumber >= trying.number));
+  set({ game, hint: null, preview: null, better, trying: still ? trying : null });
 }
 const change = (work: () => Promise<GameView>) => attempt(async () => receive(await work()));
 
@@ -104,8 +111,15 @@ export function start(): () => void {
     if (!game && engine.state === "missing" && !localStorage.getItem("sidestone.welcomed")) set({ screen: { name: "firstRun" } });
   });
   void refreshProviders();
-  return () => offs.forEach((off) => off());
+  // KataGo may have been installed in the meantime, in a terminal.
+  const back = () => void (state.engine?.state === "missing" && refreshEngine());
+  window.addEventListener("focus", back);
+  return () => {
+    offs.forEach((off) => off());
+    window.removeEventListener("focus", back);
+  };
 }
+export const refreshEngine = () => attempt(async () => set({ engine: await api.engineStatus() }));
 export const refreshProviders = () => attempt(async () => set({ providers: await api.aiProviders() }));
 /** Settings and models may have changed on another screen. */
 export const refreshSettings = () => attempt(async () => set({ settings: await api.settingsGet() }));
@@ -161,12 +175,23 @@ export async function step(by: number) {
   stepping = false;
 }
 export const FAR = 100_000;
-export function gotoMove(n: number) {
+export async function gotoMove(n: number) {
   const { game } = state;
   if (!game || n === game.moveNumber) return;
   const item = game.line[n - 1];
-  if (n <= 0 || !item) return void step(-FAR);
-  void change(() => api.gameGoto(item.node));
+  if (n <= 0 || !item) return step(-FAR);
+  await change(() => api.gameGoto(item.node));
+}
+/** To a move of the game itself, also from a line that was only tried. The review counts these. */
+export async function gotoInGame(n: number) {
+  if (state.game?.variation) await mainLine();
+  await gotoMove(n);
+}
+/** Back to before a move, to find a better one. */
+export async function tryAgain(n: number) {
+  await gotoInGame(n - 1);
+  const move = state.game?.line[n - 1];
+  if (move && state.game!.moveNumber === n - 1) set({ trying: { number: n, point: move.point, loss: move.loss } });
 }
 
 const NEXT: Record<HintStep, HintStep> = { area: "idea", idea: "move", move: "move" };
@@ -193,6 +218,11 @@ export async function toggleBetter(moveNumber: number) {
 
 /** The engine could not move. A fresh start is the one thing that may help, and the Rust side then asks again. */
 export const retryOpponent = () => attempt(() => api.engineRestart());
+
+export const saveGame = () => attempt(async () => {
+  await api.gameSave();
+  toast("Saved to your library.");
+});
 
 // --- questions ---
 export async function ask(text: string): Promise<boolean> {

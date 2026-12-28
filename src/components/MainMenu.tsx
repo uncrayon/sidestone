@@ -35,8 +35,7 @@ async function exportGame(name: string) {
   try {
     const path = await pickSavePath(name);
     if (path === null) return;
-    await api.gameExport(path);
-    toast(`Saved to ${path}`);
+    toast(`Saved to ${await api.gameExport(path)}`);
   } catch (e) {
     toast(errorText(e));
   }
@@ -85,6 +84,7 @@ export function MainMenu({ onClose }: { onClose: () => void }) {
       <div className="menu-sep" />
       <button className="menu-item" role="menuitem" onClick={() => setKeys(true)}>Keyboard shortcuts</button>
       <button className="menu-item" role="menuitem" onClick={act(() => go({ name: "settings" }))}>Settings<kbd>{ctrl},</kbd></button>
+      <button className="menu-item" role="menuitem" onClick={act(() => go({ name: "settings", section: "about" }))}>About and licences</button>
       {inTauri && <button className="menu-item" role="menuitem" onClick={act(() => void getCurrentWindow().close())}>Quit</button>}
     </Popover>
   );

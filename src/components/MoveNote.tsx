@@ -34,8 +34,7 @@ export function MoveNote({ entry, view }: { entry: Extract<ThreadEntry, { kind: 
 
   const live = isLive(view);
   const phase = note.verdict === null && /opening|middle game|endgame/i.test(note.title);
-  const record = note.verdict === null ? note.sources.filter((s) => s.kind === "record") : [];
-  const rest = note.sources.filter((s) => !record.includes(s));
+
   const takeBack = live && offer && entry.canTakeBack && !settled;
   return (
     <div className="go-note">
@@ -43,11 +42,11 @@ export function MoveNote({ entry, view }: { entry: Extract<ThreadEntry, { kind: 
         {note.verdict && <VerdictChip verdict={note.verdict} loss={move?.loss} />}
         {phase && <Icon name="flag" />}
         {note.title && (note.verdict ? <span className="go-dim">{note.title}</span> : <b>{note.title}</b>)}
-        {record.map((s, i) => <SourceChip key={i} {...s} />)}
+
       </div>
       <Rich text={note.text} moveNumber={moveNumber} />
       {better && <Rich text={better.text} moveNumber={moveNumber} />}
-      <Sources note={{ sources: better ? [...rest, ...better.sources] : rest }} />
+      <Sources note={{ sources: better ? [...note.sources, ...better.sources] : note.sources }} />
       {bad && (
         <div className="go-note-actions">
           {takeBack && <button className="go-btn go-btn-small" onClick={undo}><Icon name="undo" />Take back</button>}

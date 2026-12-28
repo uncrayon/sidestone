@@ -166,6 +166,20 @@ export function dateText(date: string): string {
 /** A game against the opponent that is still going on. */
 export const isLive = (view: GameView) => view.kind === "play" && !view.ended;
 
+/**
+ * The stones to mark because they lost points. In a game of your own, "mistake" is always your stone; a bad
+ * reply is a chance. The opponent may have answered already, so the stone before the last one counts too.
+ */
+export function costly(view: Pick<GameView, "line" | "moveNumber" | "you" | "board" | "info" | "kind" | "ended">): { mistake: string | null; chance: string | null } {
+  const { size } = view.info;
+  const bad = view.line.slice(Math.max(0, view.moveNumber - 2), view.moveNumber).reverse().filter((m) => {
+    const at = toXY(m.point, size);
+    return (m.verdict === "mistake" || m.verdict === "blunder") && at && view.board[at.y * size + at.x] !== ".";
+  });
+  if (!(view.kind === "play" && !view.ended)) return { mistake: bad[0]?.point ?? null, chance: null };
+  return { mistake: bad.find((m) => m.color === view.you)?.point ?? null, chance: bad.find((m) => m.color !== view.you)?.point ?? null };
+}
+
 export interface Shown { territory: boolean; opportunities: boolean; danger: boolean; bestMoves: boolean }
 
 /**

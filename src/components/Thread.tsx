@@ -18,13 +18,14 @@ function Answer({ entry, question }: { entry: AnswerEntry; question: string | nu
     <div className="go-answer" aria-busy={streaming}>
       <div className="go-answer-head">
         <Icon name={streaming ? "spinner" : "chat"} />
-        <span>{entry.model}{streaming ? (text ? " · writing" : " · thinking") : checked ? " · checked with KataGo" : ""}</span>
+        <span>{entry.model}{streaming ? (text ? " · writing" : " · thinking") : entry.unread ? " · not fully checked" : checked ? " · based on KataGo" : ""}</span>
       </div>
       <Rich text={text} moveNumber={entry.moveNumber} />
       {entry.sources.length > 0 && <div className="sources">{entry.sources.map((s, i) => <SourceChip key={i} {...s} />)}</div>}
       {entry.dropped > 0 && !streaming && (
         <p className="go-caption go-dim dropped"><Icon name="alert" />{entry.dropped === 1 ? "One sentence was left out. It did" : `${entry.dropped} sentences were left out. They did`} not match the board or the engine.</p>
       )}
+      {entry.unread && !streaming && <p className="go-caption go-dim dropped"><Icon name="alert" />Sidestone reads claims only in English. Here it checked the points and the numbers.</p>}
       {entry.status === "stopped" && <p className="go-caption go-dim">Stopped.</p>}
       {entry.status === "failed" && (
         <div className="failed" role="alert">
@@ -45,6 +46,7 @@ const WAITING: Record<CoachMode, [play: string, record: string]> = {
 export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
   const hint = useStore((s) => s.hint);
   const streamed = useStore((s) => s.deltas);
+  const trying = useStore((s) => s.trying?.number);
   const ref = useRef<HTMLDivElement>(null);
   const seen = useRef<{ ids: Set<string>; node: number } | null>(null);
   const follow = useRef(true);
@@ -71,10 +73,12 @@ export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
       follow.current = true;
       reveal(newest.id, true);
     } else if (before && before.node !== view.node) {
-      const here = entries.find((e) => e.moveNumber === view.moveNumber);
+      // Before a move that is tried again, its note says what to look for.
+      const about = trying === view.moveNumber + 1 ? trying : view.moveNumber;
+      const here = entries.find((e) => e.moveNumber === about);
       if (here) reveal(here.id, false);
     }
-  }, [view.thread, view.node, hint]);
+  }, [view.thread, view.node, hint, trying]);
 
   // While the last entry grows (an answer being written, a note reworded), or the room for it
   // shrinks, stay at its end unless the person scrolled up to read.
