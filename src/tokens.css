@@ -1,4 +1,4 @@
-/* Generated from design/tokens.json. Do not edit by hand. */
+/* Generated from design/tokens.json by scripts/gen-tokens.mjs. Do not edit by hand. */
 :root, .go-dark, .go-light {
   --accent-bg: #14705b;
   --on-accent: #ffffff;

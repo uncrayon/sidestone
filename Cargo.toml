@@ -5,7 +5,7 @@ members = ["crates/core", "crates/engine", "crates/library", "crates/ai", "src-t
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "MIT"
 repository = "https://github.com/uncrayon/sidestone"
 
 [workspace.dependencies]
