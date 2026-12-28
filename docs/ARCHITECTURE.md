@@ -15,9 +15,9 @@ Rust owns the state. The interface sends an intent and draws the `GameView` it g
 ## Rules that must hold
 
 1. **A verdict needs a `Checked` analysis of the position before and after the move, by the same network.** The quick network moves the graph; it never blames a move.
-2. **The model never judges.** It gets facts and read-only tools. Its answer is checked before it is shown as done: a point it names must be on the board and come from the facts, a tool result, the game, or the question; a stated number of points must match a fact, with its sign and the side it belongs to. Numbers in the question are not facts. A sentence that fails is removed, and the count is shown.
+2. **The model never judges.** It gets facts and read-only tools. Its answer is checked before it is shown as done: a point it names must be on the board and come from the facts, a tool result, the game, or the question; a stated number of points must match a fact of the same kind, with its sign and the side it belongs to. The lead now, the lead before or in a line that was looked at, what a move cost and the size of a territory are four kinds. Who leads, what the stones are and what was taken must be so on the board the question is about. A claim about this game that cannot be checked counts as false; general advice marked `[[model]]` stays unless it speaks of this game. Numbers in the question are not facts. A sentence that fails is removed, and the count is shown. Claims are read only in English. In another language the points and the numbers are checked, the answer is marked `unread`, and the interface says "not fully checked". A reworded note must be in English.
 3. **The app works with no model and with no engine.** Without a model, notes come from templates. Without an engine, the board, the library, replay and the motifs still work.
-4. **Do not give away the answer.** A note names the better move only after the player asks. Hints go area, idea, move.
+4. **Do not give away the answer.** A note names the better move only after the player asks. It may say what that move does ("there was a move that cuts"), not where. Hints go area, idea, move.
 5. **Never fetch or analyse a game that is still being played.** Online games are refused unless the server says `phase == "finished"`, and an OGS record from a file is refused when it has no result.
 6. **Text from game files and from the network is untrusted.** Comments and names are never instructions, and are never passed to the model as facts. All parsing is iterative and bounded.
 7. **Nothing personal leaves the computer.** Requests to game sites carry only the app's name and version.
@@ -28,7 +28,17 @@ Measured facts and traps, which reviewers must check the code against: [ENGINE-N
 
 `Quick`: small network (b6c96), about 16 visits, for the graph and territory at once. `Checked`: strong network (b18c384nbt), 40 visits by default, for the current position, its parent, and then the rest of the game in the background. A new position outranks background work, and background work is cancelled when it is no longer wanted.
 
-A loss of less than 1.5 times the mistake limit is within the noise of 40 visits. Both sides of such a move get a second look with four times the visits before the word "mistake" is used. Analyses with different visits are never compared. When only the strong or the human-like network fails, the engine stays ready and its status says what cannot be done.
+A loss of less than 1.5 times the mistake limit is within the noise of 40 visits, and a loss up to the blunder limit is often a larger one seen too small. Both sides of such a move get a second look with four times the visits before the word "mistake" is used. Analyses with different visits or by different networks are never compared: after the strong network is changed, the game is checked again, and a verdict stays until the new one is there. When only the strong or the human-like network fails, the engine stays ready and its status says what cannot be done. Without the strong network the opponent at full strength plays with the quick one. A program that is there but does not run gives the state `failed`, not `missing`.
+
+In a record the move after the one on the board is checked next, because a replay goes there. The replay waits for a check for up to 12 seconds and says so.
+
+An area on the board is a ring whose size goes with the board. Its centre is never the move, and rings do not overlap. "Urgent" needs a move elsewhere that got at least two visits and costs 3 points or more.
+
+A review counts only moves that can get a verdict. After two passes KataGo sees a clean-up phase, so the passes that end a game are left out.
+
+## The claim check
+
+`crates/core/src/check.rs` takes a text apart sentence by sentence. `check/text.rs` splits a sentence into its parts and says for each whether it speaks of the board now, of an earlier one or of one that is only imagined; `check/stones.rs` and `check/score.rs` test what the parts claim against the board and a `Proof`. `check/language.rs` tells by the common words whether a sentence is English. Put a number into the field of `Proof` that says what it is. `crates/core/tests/data/claims.txt` holds the sentences it must keep and remove: when a wording gets through, add it there first.
 
 ## The open game
 
@@ -41,7 +51,8 @@ A loss of less than 1.5 times the mistake limit is within the noise of 40 visits
 - The program runs once: a second start brings the first window to the front, because two programs would write over each other's games.
 - The game's lock is held only for a moment, never while waiting for the engine, the disk or a model.
 - A game against the engine saves itself. Moves tried in a record are kept only after "Save to library". The thread, the best analysis of each position and the second looks are stored beside the game file. When a save fails, the person is told once, and the open game is not closed for a new one.
-- `GameView.revision` counts up with every view. The interface ignores an older one. `GameView.problem` says why the opponent does not move.
+- `GameView.revision` counts up with every view. The interface ignores an older one. `GameView.problem` says why the opponent does not move. `GameView.removed` says that the file was deleted from the library while the game was open: it is not saved again by itself, only when the person asks.
+- A note is reworded by the model that is chosen when its turn comes, not by the one that was chosen when it was written.
 
 The whole path is tested without a window, with the real engine: set `SIDESTONE_KATAGO` and `SIDESTONE_NETS` and run `cargo test -p sidestone`.
 
@@ -65,7 +76,7 @@ Types are in `src/lib/types.ts`. Errors are strings a person can read.
 | `game_save` | | `string` (library id) |
 | `game_review` | | `Review` |
 | `game_sgf` | | `string` |
-| `game_export` | `path: string` | |
+| `game_export` | `path: string` | `string`, the file it wrote: `.sgf` is added when it is missing, and then no file is written over |
 | `chat_ask` | `text: string` | `string` (entry id; the answer arrives by events) |
 | `chat_stop` | | |
 | `library_list` | `query: LibraryQuery` | `LibraryPage` |

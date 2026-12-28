@@ -36,7 +36,8 @@ It is made for people who play a little, or who are coming back to the game. The
 - **Not tested on Windows or macOS.** It has only been used on Linux. The code is meant for all three.
 - **No live mode.** Following a game while it is played is only an idea. The app refuses games that are still being
   played on OGS, because help from an engine during a game is cheating.
-- **The interface is in English only.**
+- **The interface is in English only.** You can ask the model in another language, but then its answer is checked less:
+  see below.
 - **Without a graphics card it is slow.** One checked move takes a few seconds, and a whole game many minutes.
 
 ## How the coach stays honest
@@ -49,13 +50,15 @@ Language models are often wrong about Go, and they sound sure of themselves. So 
    are built from these facts and from the engine's numbers. No model is needed.
 3. **The model only puts facts into words.** It gets the facts and can look things up in the open game, but it is told
    never to judge a move itself.
-4. **Its words are checked.** A sentence is taken out when it names a point that nobody gave it, states a score or loss
-   that no fact supports, or says something false about the stones on the board. The app shows how many sentences were
-   taken out. General advice is marked as such.
+4. **Its words are checked.** A sentence is taken out when it names a point that nobody gave it, states a score, a chance
+   or a loss that no fact supports, names the wrong side as the leader, or says something false about the stones on the
+   board. The app shows how many sentences were taken out. General advice is marked as such. Sidestone reads claims only
+   in English. In another language it checks the points and the numbers, and the answer says "not fully checked".
 
 **The check is not perfect.** It finds wrong points and numbers better than wrong reasoning. A sentence with a false idea
 and no number in it can get through, and a correct one can be removed. The engine makes mistakes too, above all with
-little time to think. When something looks odd, try the moves on the board.
+little time to think. In a small trial in December 2026 with new sentences about one position, the check kept all 22 true
+ones and took out 21 of 30 false ones, so about a third got through. When something looks odd, try the moves on the board.
 
 ## What is downloaded
 
@@ -72,9 +75,9 @@ Files come from the projects themselves, over HTTPS, and are checked against a k
 
 There is a build for graphics cards and two for processors. The app recommends one for your computer.
 
-On **macOS** KataGo has no official download. Install it with [Homebrew](https://formulae.brew.sh/formula/katago):
-`brew install katago`. The app then finds it. On other computers without an official build, such as ARM machines, build
-KataGo yourself and choose the program in Settings.
+On **macOS** KataGo has no official download. Install it with [Homebrew](https://formulae.brew.sh/formula/katago): `brew
+install katago`. The app finds it when you come back to its window. On other computers without an official build, such
+as ARM machines, build KataGo yourself and choose the program in Settings.
 
 Collections of professional games come from [Andries Brouwer's page at CWI Amsterdam](https://homepages.cwi.nl/~aeb/go/games/).
 They range from 65 KB to 48 MB for the whole database, and you choose which ones to get. He writes that he claims no
@@ -87,13 +90,15 @@ A model is optional. Without one, everything works except asking questions. Choo
 - **Your Claude plan**, through the `claude` command. Install [Claude Code](https://claude.com/claude-code) and run
   `claude auth login`.
 - **Your ChatGPT plan**, through the `codex` command. Install [Codex](https://developers.openai.com/codex/cli) and run
-  `codex login`.
+  `codex login`. The app switches off what Codex could do on your computer, and asks you to update a Codex that is too old
+  for that. Version 0.157 is new enough, 0.144 is not.
 - **An API key** for Google AI Studio, OpenRouter or DeepSeek. The key is kept in your system's keychain.
 - **A model on your own computer**, through [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai), or any
   other address that speaks the same protocol as OpenAI's chat API.
 - **None.**
 
-Questions count against the limits of your plan, or cost money with an API key.
+Questions count against the limits of your plan, or cost money with an API key. The two plans use only your sign-in: an API
+key that is set in your environment is not passed on to Claude Code or Codex.
 
 ## Privacy
 
@@ -164,7 +169,8 @@ The tests that need a real engine say that they are skipped, and pass, unless yo
 SIDESTONE_KATAGO=/path/to/katago SIDESTONE_NETS=/folder/with/the/three/networks cargo test --workspace
 ```
 
-The networks must keep their original file names. `crates/engine/tests/katago.rs` lists them.
+On Linux, unpack the official KataGo first with `./katago --appimage-extract` and name `squashfs-root/AppRun`: two tests count
+processes, and the packed file starts one more. The networks must keep their original file names. `crates/engine/tests/katago.rs` lists them.
 
 `npm run dev` shows the interface in a browser at `localhost:1430`, with example data and no engine.
 
@@ -206,4 +212,5 @@ and to Online Go Server for its open game records. None of them is connected wit
 
 ## License
 
-[MIT](LICENSE). Parts made by others are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE). Parts made by others are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The app shows both, with
+the licence texts of its Rust packages, under "About and licences" in the main menu.

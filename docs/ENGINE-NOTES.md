@@ -13,4 +13,6 @@ Each point was tested with KataGo 1.19.0 before or during the build. Code that b
 - **Stopping.** Close stdin, wait, then kill the whole process group.
 - **After an install, run `katago version`** and show a clear message if it fails. Linux needs glibc 2.34 and OpenSSL 3. There is no official build for macOS or ARM.
 - **Claim check.** Phrases that a plain number check missed: "nine points", "a 9-point loss", "Points lost: 9", "White is ahead by 20", "This group will die". "3-3 point" and "4-4 point" are normal terms and must survive.
+- **Ownership swings with the turn.** Far from the last move, a group in doubt goes up after each move of its owner and down after each of the other side: 0.36, -0.01, 0.47, -0.07 for the same stones. Blame or credit a move only for groups near it, or near the better move.
+- **A calm map can hold a large move.** In one game the best move was worth 7 points for 30 moves while the map around it looked decided. Ask what the other candidates lose, for the hint and before calling it the endgame.
 - **Licences.** KataGo's and its networks' MIT-style notices belong in the app's third-party notices.
