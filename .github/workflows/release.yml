@@ -1,7 +1,8 @@
 # Builds the installers for macOS, Windows and Linux.
 # A version tag (git tag v0.1.0 && git push origin v0.1.0) attaches them to a draft release.
 # Started by hand, it makes no release: the installers stay with the run.
-# Nothing is signed for Windows or notarized for macOS yet.
+# With the five Apple secrets (README, Releases) the Mac app is signed and notarized; without them it
+# is built unsigned. Nothing is signed for Windows yet.
 name: Release
 
 on:
@@ -60,9 +61,60 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - name: Apple signing and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          names="APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8"
+          missing=""; count=0
+          for name in $names; do if [ -n "${!name}" ]; then count=$((count + 1)); else missing="$missing $name"; fi; done
+          if [ "$count" = 0 ]; then
+            echo "::warning::No Apple secrets, so this Mac app is not signed. See README, Releases."
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::These Apple secrets are empty:$missing. Set all five or none. See README, Releases."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s\n' "$APPLE_API_KEY_P8" >"$key"
+          chmod 600 "$key"
+          # codesign needs Apple's intermediate certificate to build the chain to the root.
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          sudo security add-certificates -k /Library/Keychains/System.keychain "$RUNNER_TEMP/DeveloperIDG2CA.cer" ||
+            echo "The Developer ID G2 intermediate is already installed."
+          # Only set when all are there: Tauri would try to import an empty certificate.
+          {
+            for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY; do
+              printf '%s<<APPLE_EOF\n%s\nAPPLE_EOF\n' "$name" "${!name}"
+            done
+            echo "APPLE_API_KEY_PATH=$key"
+            # Overrides the "-" in tauri.macos.conf.json. Tauri takes the imported certificate with this in its name.
+            echo "APPLE_SIGNING_IDENTITY=Developer ID Application"
+          } >>"$GITHUB_ENV"
+
       - run: npm ci
 
       - run: npx tauri build --target ${{ matrix.target }}
+
+      - name: Check the Mac signature and notarization
+        if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="target/${{ matrix.target }}/release/bundle/macos/Sidestone.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          info=$(codesign --display --verbose=4 "$app" 2>&1)
+          echo "$info" | grep -E '^(Authority|TeamIdentifier|Timestamp)'
+          echo "$info" | grep '^Authority=Developer ID Application:' >/dev/null ||
+            { echo "::error::The app is not signed with a Developer ID Application certificate."; exit 1; }
+          xcrun stapler validate "$app"
 
       - name: Collect the installers
         shell: bash
@@ -92,4 +144,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" out/* --draft --title "Sidestone $TAG" --notes "Not signed yet, so macOS and Windows warn before opening it. The README says what to do." --repo "$GITHUB_REPOSITORY"
+        run: gh release create "$TAG" out/* --draft --title "Sidestone $TAG" --notes "Windows warns before opening it, because it is not signed there yet. The README says what to do." --repo "$GITHUB_REPOSITORY"

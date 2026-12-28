@@ -174,6 +174,21 @@ processes, and the packed file starts one more. The networks must keep their ori
 
 `npm run dev` shows the interface in a browser at `localhost:1430`, with example data and no engine.
 
+## Releases
+
+`.github/workflows/release.yml` builds the installers. Start it by hand to try them, or push a tag such as `v0.1.0` that
+matches `package.json` to get a draft release.
+
+The Mac app is signed and notarized when the repository has these five secrets. With none of them it is built unsigned.
+
+| Secret | What it is |
+| --- | --- |
+| `APPLE_CERTIFICATE` | a Developer ID Application certificate with its private key, exported as `.p12`, in base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | the password of that `.p12` |
+| `APPLE_API_ISSUER` | the Issuer ID in App Store Connect, Users and Access, Integrations |
+| `APPLE_API_KEY` | the Key ID of a team key with Developer access |
+| `APPLE_API_KEY_P8` | the text of that key's `.p8` file |
+
 ## How the project is laid out
 
 | Folder | What is in it |
