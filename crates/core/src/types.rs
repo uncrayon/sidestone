@@ -86,7 +86,7 @@ pub enum Verdict { Best, Good, Slack, Mistake, Blunder }
 /// Where a claim comes from. The interface shows each kind as a differently coloured chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum SourceKind { Engine, Board, Record, Model }
+pub enum SourceKind { Engine, Board, Model }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

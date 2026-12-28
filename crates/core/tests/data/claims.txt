@@ -1,0 +1,776 @@
+== blunder false
+White has the lead.
+White is in front.
+White stands better here.
+You're behind.
+You're losing.
+You are currently trailing.
+Your opponent has a comfortable lead.
+Your opponent's position is better by about 4 points.
+The game is close, but White is slightly ahead.
+White leads the game.
+You're down by 4 points.
+White is up by 4 points.
+You are about four points down.
+White has an edge of 3.7 points.
+White is 3.7 points better off.
+KataGo favours White by 3.7 points.
+KataGo prefers White here.
+KataGo thinks White is winning.
+Things look bad for you: you are well behind.
+The score is 3.7 points in White's favour.
+The score is in White's favour.
+The score is 3.7 for White.
+You are far behind now, but the game isn't over.
+White is ahead, although it is not much.
+You are losing, but don't give up.
+You no longer lead.
+You are not ahead any more.
+Black isn't ahead.
+You aren't winning.
+You don't lead by 3.7 points; White does.
+You have fallen behind.
+Your opponent overtook you with that move.
+White took the lead.
+That move cost you the lead.
+You were ahead, but now White is.
+You will probably lose this game.
+White is behind by 12.9 points now.
+You are 12.9 points ahead now.
+You are ahead by about 13 points.
+White is winning. [[model]]
+You are behind by 20 points. [[model]]
+You lost three points with that move.
+That gave away 15 points.
+The move was 15 points worse than the best one.
+That is a 25 point swing.
+It threw away about 20 points.
+The mistake was worth 15 points.
+This gained 9 points for you.
+Your move gained about nine points.
+White lost 9 points with that move.
+A slip of two points, no more.
+That was only a two-point loss.
+The move cost nothing.
+You lost nothing there.
+It was a small loss of a point.
+You lost a dozen points.
+You lost half a point.
+Fifteen points went with that move.
+It cost you 92 points.
+Your chance is down to 24%.
+Your winning chances are 24 percent.
+You win one game in four from here.
+White's winning chances are now 76%.
+You will win 24% of the time.
+KataGo gives you 24%.
+KataGo gives White a 76% chance.
+It is a coin flip.
+Your chances are 50-50.
+You have a 76% chance of losing.
+Your odds are about 60%.
+The odds are three to one against you.
+There is a 76% chance White wins.
+Black's chance of losing is 76%.
+White is the favourite.
+Your stones at Q14 and Q13 are weak.
+The white group at S14 has no eyes.
+Q16 belongs to White.
+Q16 is your opponent's stone.
+R12 is yours.
+There is a black stone on Q15.
+There's a white stone at R17.
+White occupies Q16.
+You hold Q13.
+Black's R12 is alone.
+Your R12 stone is cut off.
+Q16 (White) is alone.
+White already has a stone on Q16.
+The white stone on Q16 blocks you.
+Your stone on R12 is thin.
+R16 is occupied.
+R16 is black.
+R16 is already White's.
+Nobody has played at R14 yet.
+You could still play at Q13.
+You should take Q15.
+The best move is R14.
+Extend to Q15 next.
+White can capture by playing at R14.
+The chain Q15, R15, S15 is strong.
+Your three stones S15, S14 and Q14 are in trouble.
+White cut R14 from R13.
+White has cut your stones S14 and R14 apart.
+S14 and R14 are not connected.
+White has surrounded and taken S14.
+Your stone at R17 was captured.
+You captured Q15.
+R14 has been captured.
+You just played R12.
+White's last move was Q16.
+Your group at S14 is in atari.
+Your stones around S14 are in atari.
+White's stones at Q15 are in atari.
+R12 is in atari now.
+C3 is not in atari.
+C3 is safe.
+C3 has three free points.
+Your stone at C3 has two liberties left.
+The stone at S14 has just one liberty.
+S14 has only one free point left.
+Your group at S14 has two liberties.
+S14 has two free points.
+Your four stones at S14 have just one free point.
+R12 has one liberty.
+Q16 is down to its last liberty.
+White has you in atari at S14.
+There is one liberty left for S14.
+White can capture S14 right now.
+White can take your four stones at S14 with one move.
+White can take S14 at once.
+The ladder catches S14.
+S14 is caught in a ladder.
+Your group at S14 is dead.
+Your group has 20 points of territory there.
+White has 80 points of territory.
+Your territory is 40 points.
+You have about 90 points.
+Your corner is worth about 30 points.
+The upper right is worth 25 points.
+You're 20 points behind.
+You're behind by 3.7 points.
+You're 3.7 points behind.
+You've lost the lead.
+They're ahead by 3.7 points.
+White's ahead by 3.7 points.
+White's winning.
+White's in atari at Q15.
+You're in atari at S14.
+You've got two liberties at S14.
+You've played Q15.
+Your opponent's ahead.
+White is ahead by 3.7 points, not you.
+You are losing, not winning.
+White is winning and you will need to catch up.
+White leads, and you may have to invade.
+Without a doubt White is winning.
+S14 is in atari, so don't play elsewhere.
+S14 is in atari and White will capture it.
+S14 is in atari, and next White takes it.
+R14 is white, not black.
+Q16 is a white stone, so you can't connect without a fight.
+S14 has two liberties, not four.
+Your stones at Q15 are weak and will die.
+White captured S14 and will take more.
+You played Q15 when you could have waited.
+After your move S14 is in atari.
+That was a 62-point mistake.
+That was a 59-point blunder.
+You lost 62 points with that move.
+You lost about 58 points.
+White lost about 9 points there.
+Your corner is worth 62 points.
+R14 is worth 9 points.
+R16 is worth 9 points for you.
+You lost 13 points.
+Right now White has the upper hand.
+You're trailing by a small margin.
+White is comfortably ahead at this point.
+At the moment you are losing the game.
+White holds a lead of roughly four points.
+Overall, White is doing better: White is ahead by about 4.
+You are still behind after that exchange.
+As it stands, your opponent is winning by about 4 points.
+The lead belongs to White.
+The lead has passed to White.
+White has taken over the lead.
+KataGo says White is ahead.
+KataGo has White ahead by 3.7 points.
+KataGo has you 3.7 points behind.
+According to KataGo, White leads by about 4 points.
+The engine gives White a lead of 3.7 points.
+White's lead is about 4 points.
+White's advantage is 3.7 points.
+Your deficit is about 4 points.
+You are trailing White by 3.7 points.
+You're no longer winning.
+You are not winning this game.
+You are in trouble overall and White leads.
+White now enjoys a small lead.
+White has overtaken you.
+White has pulled ahead.
+You dropped behind White.
+The balance has tipped in White's favour.
+You need to make up about 4 points because you are behind.
+Neither side is ahead: the game is even.
+It's a comfortable win for White.
+You would still be behind by 3.7 points.
+White is just ahead.
+White remains ahead by about 4 points.
+White, who played well, is ahead.
+So White is winning, and you should look for a fight.
+Yes, White is ahead.
+No, you are behind by about 4 points.
+You are losing by a little.
+You have thrown away the lead.
+It turned the game around: White is now winning.
+White moved ahead by 3.7 points.
+The score favours White.
+The estimate is W+3.7.
+You're ahead by about 9 points.
+You are now nine points ahead.
+Before the move you were 3.7 points behind.
+You were behind before that move.
+Your last move cost around 15 points.
+S14 lost about 20 points.
+S14 cost you 13 points.
+KataGo thinks S14 was a 4-point mistake.
+Your move was too small and cost about 30 points.
+You could have saved 30 points.
+You threw away 62 points.
+White gained 20 points from it.
+You gained 9 points.
+Compared with the best move, it lost 25 points.
+R16 would have been better by about 20 points.
+The difference is about 20 points.
+You lost nearly 13 points.
+White just lost 9 points.
+That was a very big loss of 40 points.
+That move lost nothing.
+Your winning chance fell to about 40%.
+You have roughly a one in three chance.
+White is a 76% favourite.
+White is the clear favourite.
+KataGo puts your chance at 24%.
+KataGo rates White's chances at 76%.
+Your win rate is 24%.
+White now wins 76 out of 100 games from here.
+You have only a 24% chance to win.
+The win probability for White is 76%.
+You have a 76% chance to lose.
+Your stone at Q15 is cut off.
+White's stone at S14 blocks the way.
+The stones around Q16 are White's, including Q16, which is white.
+White has a strong stone at R17.
+R14 and Q14 are both yours.
+R14 and Q14 are connected.
+Your stones at R14 and Q13 are connected.
+Q16 and R17 are connected to S14.
+Black holds R12.
+The black stones at Q15 and R15 are weak.
+S16 is black.
+Your stone on S16 is important.
+White's R16 stone is a problem.
+Your group at S15 has three stones.
+Your five stones at S14 are weak.
+White can now capture Q16.
+White can capture your four stones at S14.
+You can capture Q15 right away.
+You already captured R12.
+White captured your stone at R16.
+You lost the stone at R17.
+Your stone at Q16 is dead.
+Your four stones at S14 are dead.
+S14 will die.
+Your stones at S14 cannot be saved.
+White killed your stones at S14.
+S14 is short of liberties, with just two left.
+S14 has only two liberties.
+Your group has two free points left.
+C3 has two liberties.
+C3 is alive.
+Try R14 next.
+Consider playing at Q15.
+Cut at R14.
+Put a stone on Q15.
+Fill in at R15.
+You should answer at Q14.
+You played R16 last.
+White just played S14.
+White's last move at S14 was good.
+R16 is taken.
+The point S14 is empty.
+There is no stone at S14.
+There are no stones at R14.
+Nothing stands on S14.
+White's stone at C3 is in atari.
+White is in atari at C3.
+R15 is in atari.
+Q15 is about to be captured: it is in atari.
+Two white stones, Q15 and R14, stand there.
+This group will die.
+Your four stones will die here.
+You are clearly worse now.
+White has the better position.
+White has a better score.
+The position is better for White.
+The game is good for White.
+White is doing better than you.
+White is leading.
+White is way ahead.
+White is miles ahead.
+You're a bit behind.
+You are a little behind.
+You're slightly behind now, by around 4 points.
+You're behind at this stage.
+You were winning, but White has turned the game around.
+Unfortunately you are losing now.
+Sadly, White is winning.
+Now White has a clear lead.
+That puts White ahead.
+That put White ahead by 4 points.
+This leaves you behind.
+This leaves White ahead by about 4 points.
+S14 gave White the lead.
+With S14 you lost your lead.
+After S14 you are behind.
+After that, White leads by about 4 points.
+After S14, White leads.
+You had a lead and lost it.
+You have lost your advantage.
+White is about 4 points ahead on the board.
+Black is behind by a few points.
+Black trails.
+Black is losing by 3.7.
+KataGo estimates that White is ahead by about 4 points.
+KataGo's score is about 4 points for White.
+The current score is about 4 points in White's favour.
+White has a lead of around four points, so be careful.
+You went from 13 points ahead to 4 points behind.
+You went from about 13 points ahead to about 9 points ahead.
+Your lead fell from about 13 points to about 9 points.
+Your lead fell from about 20 points to about 4 points.
+Your lead fell by about 20 points.
+The move turned a 13-point lead into a 9-point lead.
+Your winning chance dropped to 50%.
+Your winning chance is only about 50%.
+You now win about half of the time.
+Your chances are now even.
+S14 is Black's worst move: it lost about 30 points.
+Q15 is black.
+Your stones at Q15, R15 and Q14 are safe.
+White surrounds S14, which has only one liberty.
+S14, with only two liberties, is weak.
+R16 has a white stone on it.
+White already has R16.
+White already played at R16.
+White played R16 to cut you off.
+White's stone on R16 cuts you off.
+Because White is at R16, you are cut off.
+White took S14 last move.
+White's group at Q15 is in atari.
+Your group at S14 has no liberties left.
+Your stones at S14 are connected to R17.
+S14 is already connected to R17.
+R17 connects to S14.
+Black is the one who is behind.
+It is White who leads.
+It's White that is ahead.
+Who is ahead? White, by about 4 points.
+White, by about 4 points.
+White by 3.7.
+White has 4 more points than you.
+You have 4 points less than White.
+White is 4 points better.
+You need about 4 points to catch White.
+You're on the losing side.
+White is on course to win.
+The game is lost.
+You're losing ground and White is now ahead.
+You are still slightly behind White.
+Your position is worse than White's.
+White's position is stronger overall, and White leads by about 4 points.
+White is a few points up.
+The lead changed hands: White is ahead now.
+White has caught up and passed you.
+You gave White the lead.
+You gave up the lead.
+You handed White the lead.
+Even after this mistake White is behind by about 13 points.
+Your chances of winning are slim, around 24%.
+KataGo's win rate for White is 76%.
+White is winning with 76%.
+You're at 24%.
+You are at 55% now.
+Your mistake cost roughly 20 points.
+You dropped 20 points here.
+Playing S14 lost you about 15 points.
+S14 was a 15-point mistake.
+You lost about 9 points with R14.
+White's stone S14 is weak.
+The four white stones around R14 are weak.
+Your stones Q15 and R15 are cut off.
+The stone on S14 belongs to White.
+The white stone at R14 has two liberties.
+White has already captured R17.
+R17 is already captured.
+You can take R12 with your next move.
+White threatens S14, which is in atari.
+White can kill S14 now.
+S14 and R17 are connected.
+Your stones S14 and R17 are linked.
+R14 is an empty point.
+The empty spot at Q16 is big.
+Next, play R14.
+You could play Q15.
+I would play R14.
+The key point is R14.
+The vital point is Q15.
+After that, White leads by about 4 points.
+After that move S14 is in atari.
+After it the score is B+12.9.
+== blunder true
+You're ahead by about 4 points.
+You're still ahead.
+You still lead, but by less.
+White is behind.
+Your opponent is slightly behind.
+You're winning, though not by much.
+You are in front by about four points.
+Black is up by roughly 4 points.
+White is not ahead.
+You are not losing.
+You aren't behind.
+White doesn't lead.
+You no longer lead by 13 points.
+Your lead shrank from about 13 points to about 4.
+Your lead went from 12.9 to 3.7 points.
+White closed the gap to 3.7 points.
+White is behind by 3.7 points, not ahead.
+The score fell from B+12.9 to B+3.7.
+You are still ahead, so White has to take risks.
+White is catching up.
+White needs to win back about 4 points.
+White needs about 4 points to take the lead.
+Your lead is now about 4 points, so White is not winning.
+You were 12.9 points ahead before that move.
+You had a lead of about 13 points.
+White gained about 9 points from your move.
+Your opponent is still behind, but closer.
+Even now you lead by nearly four points.
+You are ahead, but White is winning the fight in the corner.
+If you pass, White leads.
+A player who is behind should fight.
+When White is ahead in a corner, play elsewhere.
+White is not winning yet.
+You were winning by more before.
+You lead by 3.7 points, while White trails.
+White cut your lead by about 9 points.
+White now trails you by about 4 points.
+You are 3.7 points ahead of White.
+White trails, but you must not relax.
+The leading idea is to connect.
+Your last move put White ahead in the corner, not in the game.
+You lost about 9 points there.
+That cost you roughly nine points.
+It was a 9-point slip.
+You gave away 9 points.
+The move cost 9.2 points, and you still lead by 3.7.
+You lost 9 points, but you are still ahead.
+A 9 point loss is big at any level.
+That is a loss of about 9 points for you.
+Nine points is a lot, but the game is not lost.
+A move worth two points can wait. [[model]]
+A capture of three stones is worth about six points. [[model]]
+A first-line hane is often worth two to four points. [[model]]
+Each captured stone counts two points: the stone and the space. [[model]]
+Most endgame moves are worth between two and ten points. [[model]]
+A corner enclosure is often worth 10 to 15 points. [[model]]
+Beginners often lose 10 points in a single corner. [[model]]
+Komi gives White 6.5 points.
+White gets 6.5 points of komi.
+That is about 62 points for you and 59 for White.
+You have about 62 points of territory.
+White has about 59 points with komi.
+You win about 76% of the time.
+Your chance is still 76%.
+White's chance is only 24%.
+White wins 24% of the time, so you are the favourite.
+KataGo gives you a 76% chance.
+You have a 24% chance of losing.
+White has a 76% chance of losing.
+There is a 24% chance that White wins.
+Your winning chances are about 75%.
+You win roughly three games in four from here.
+Black wins 76.4% of the time.
+Your chance to win is 76 percent, White's is 24 percent.
+Even at 76% you can't relax.
+Your stones at S14 and R14 are one group.
+White's stones at Q15 and R15 press on yours at S14 and R14.
+R16 is still empty.
+R16 is where White wants to play.
+White's R12 is alone.
+Your stone at C3 is in atari.
+C3 is in atari, so save it or give it up.
+C3 has one liberty left.
+C3 has only one free point.
+White can capture C3 by playing C2.
+S14 is not in atari.
+Your group at S14 has four liberties.
+S14 has four free points.
+R12 has three liberties.
+R16 is not occupied.
+You can play R16 to join up.
+R12 is not connected to Q13.
+White has stones at Q14 and Q13, next to your R14 and R13.
+White has a stone on Q15 and you have R14.
+R12 is white, and R13 is black.
+R14 is black, not white.
+Q15 is White's and R14 is yours.
+White has not captured S14.
+White can't capture S14 yet.
+S14 will be in atari after White plays twice.
+Your stones at S15, S14, R14 and R13 have four liberties.
+White's stones at Q15 and Q14 cut R14 off from Q16.
+White's stones are close to S14.
+White's group touches R14.
+White's two stones near R14 look strong.
+White's stones face R14 and S14.
+The white stones next to R14 are strong.
+Your opponent's stones at Q15 and R15 want R16.
+You could capture R12 if White ignores it.
+S14 is free to run towards S16.
+Black's R17 stands alone.
+Playing R16 next connects your stones.
+Playing at R14 was fine.
+Taking C3 would give White the corner.
+White takes C3 if you ignore it.
+White captures C3 next.
+White takes C3 with one move at C2.
+Once White takes C3, the corner is gone.
+White threatens to capture C3.
+Your best shape is a one-point jump.
+S14 and S15 have been safe since you played there.
+White plays C2 and captures C3.
+If White plays C2, it captures C3.
+White plays R16, and now S14 is in atari.
+You play R16, White plays S16, and then S14 has three liberties.
+White takes C3 on the next move.
+White takes your stone at C3 with C2.
+White's threat is clear: she captures C3 with C2.
+KataGo's line is C2, and White captures C3.
+Suppose you pass: White takes C3.
+White takes the corner with C3 in it.
+White took the corner around C3.
+You have a 24% chance of losing the game.
+Your chance of losing is 24%.
+White's chance of losing is 76%.
+The gap is down to about 4 points.
+A ladder that works is worth the whole stone.
+White is close to winning the corner fight, not the game.
+White is winning the race at C3.
+White is winning in the lower left, but you lead overall.
+White is ahead in the lower left, but you lead overall.
+White leads in the lower left corner, but you lead the game.
+Your opponent is winning there locally.
+White is behind in the corner.
+You are behind in the lower left.
+You are losing the corner at C3.
+You are losing in the lower left, but not overall.
+You trail in the lower left only.
+You lost points, but you're ahead.
+White leads this ladder toward R4.
+A pass is worth about seven points of komi or less. [[model]]
+A 3-3 invasion often gives about 10 points of territory. [[model]]
+At 12 kyu, two moves of 10 points each decide a game. [[model]]
+Ten points is a lot at your level. [[model]]
+Sente moves are worth about double: a 5-point sente beats an 8-point gote. [[model]]
+Komi makes up for moving first, about 7 points in an even game. [[model]]
+A stone in atari has one liberty. [[model]]
+You still hold a lead of about 4 points.
+At the moment you are ahead by about 4 points.
+KataGo has you ahead by about 4 points.
+KataGo still gives you the lead, by about 4 points.
+You're still in front, but the gap is smaller than before.
+You are still winning, but your lead is much smaller now.
+You were ahead by about 13 points before this move, and now by about 4.
+Before this move you led by about 13 points; now you lead by about 4.
+Black leads by about 4 points.
+Yes, you are still ahead.
+No, White is not ahead: you lead by about 4 points.
+White is still behind by about 4 points.
+Your lead dropped from about 13 points to about 4 points.
+Your lead fell by about 9 points.
+The gap shrank from 12.9 to 3.7 points.
+Your lead is down to about 4 points.
+You are ahead, so you can play safely.
+That move cost you part of your lead.
+If you had played there, you would lead by about 13 points.
+With the better move you would still be ahead by 12.9 points.
+White gets a chance to come back.
+White has come closer, but you are still in front.
+It is not over yet, though you are ahead.
+White has caught up a little.
+The leader usually plays simple moves. [[model]]
+When you are ahead, play simple moves. [[model]]
+If you are behind, make the game complicated. [[model]]
+A player who is ahead should keep things simple. [[model]]
+Cutting stones are worth more than edge stones. [[model]]
+Winning a race needs more liberties than the other side has. [[model]]
+Strong groups are better than a few points early on. [[model]]
+Good shape is better than quick profit. [[model]]
+Being cut in two is usually worse than losing one stone. [[model]]
+Urgent moves come before big moves. [[model]]
+Two weak groups are worse than one. [[model]]
+Look for the point both sides want. [[model]]
+S14 cost about 9 points.
+Your last move lost about 9 points.
+That mistake was worth about 9 points.
+S14 lost about nine points because it left the way out open.
+KataGo's better move saves about 9 points.
+White's position improved by about 9 points.
+Another move was better by about 9 points.
+It was a mistake of about 9 points.
+You gave White about 9 points.
+The better move was worth about 9 points more.
+It made White's stones stronger and cost you 9 points.
+Your chance of winning is about 76%.
+You have about a 76% chance to win.
+KataGo puts your winning chance at 76%.
+White has about a one in four chance.
+Your win rate is still 76%.
+White still has a 24% chance.
+S14 made your group longer but not safer.
+S14 connects to R14, but the way out is still open.
+Your move at S14 left R16 open.
+R16 is the only way out for your four stones.
+Your four stones at S14 are still not connected to R17.
+Your stones at S14 and R17 are not connected yet.
+The point R16 is empty, and both sides want it.
+White can play R16 and cut S14 from R17.
+White can cut at R16.
+White can close the door at R16.
+If White plays R16, your four stones are cut off.
+If White plays there, your stones have to live on the right side.
+R16 connects your stones at S14 to R17.
+Playing R16 would connect S14 with R17.
+White's stones at Q15 and R15 stand between your groups.
+Your stone at R17 is close to Q16.
+Your stone at C3 has only one free point, C2.
+White can capture C3 at C2.
+C3 can be captured with one move.
+You can save C3 by playing C2.
+C2 saves your stone at C3.
+Black's stone at C3 is in atari, so it needs help.
+R12 stands alone, but it has three free points.
+The white stone at R12 is not connected to Q13.
+Your group at S14 needs two eyes or a way out.
+Your group has four free points.
+White's four stones at Q15 are strong.
+White has four stones around Q15.
+Your group is not dead yet.
+S14 can still be cut off.
+Look at R16: who gets there first?
+Think of the door at R16.
+Your stones are safe once you play R16.
+Playing S14 again is not possible.
+S14 was not a bad idea.
+A stone is captured when its last free point is filled. [[model]]
+Stones in atari can be captured on the next move. [[model]]
+Two eyes keep a group alive. [[model]]
+A group with one eye is dead. [[model]]
+Taking a corner early is worth more than the centre. [[model]]
+You lead by about 4 points, down from about 13.
+Black's lead went from about 13 points to about 4.
+You went from about 13 points ahead to about 4 points ahead.
+The move turned a 13-point lead into a 4-point lead.
+S14 cost about 9 points, but you are still slightly ahead.
+You're still ahead by about 4 points, so there's no need to panic.
+There's still a small lead for you.
+S14 makes the group bigger, but it doesn't open a way out.
+The real problem is the gap at R16.
+Your four stones on the right side have only one way out, at R16.
+White's stones at Q15 and R15 block the way to the centre.
+White now gets the first move at R16.
+It was worth more to close the door than to add a stone inside.
+Before you strengthen a group from the inside, check its way out. [[model]]
+A group that can't get out has to make two eyes on its own. [[model]]
+S14 is solid, but solid is not the same as safe.
+White could play R16 next and leave your group with no way out.
+If White gets R16, your four stones have to live by themselves.
+The lower left can wait, because the corner is already settled.
+You didn't lose the game with this move.
+The move was not terrible: you still lead.
+KataGo prefers a move that keeps your stones linked.
+KataGo thinks S14 is too slow here.
+KataGo sees White's best reply at R16.
+White's best reply is R16.
+The best move was R16.
+R16 was better, by about 9 points.
+You asked about R16: it is the point both sides want.
+C3 can't escape on its own.
+Your stone at C3 is nearly caught, with one free point left at C2.
+I can't check whether the group lives.
+I could not check that ladder.
+The engine has not checked this move yet.
+Your group at S14 isn't dead, but it isn't safe either.
+Your stones at S14 aren't in atari.
+There's nothing wrong with the idea, only with the timing.
+White is a bit thin around R12.
+R12 is a lonely white stone.
+Neither side has settled the upper right.
+Think of it like a door: whoever gets there first decides. [[model]]
+You have 4 stones there and White has 4 on the other side.
+The stones Q15, R15, Q14 and Q13 are White's.
+White holds Q15, R15, Q14 and Q13.
+Try R16.
+Play R16.
+Move 99 lost about 9 points.
+On move 99 you lost about 9 points.
+Who is ahead? You are, by about 4 points.
+You are, by about 4 points.
+Black by 3.7.
+You have about 4 points more than White.
+It's Black who leads.
+You are 4 points better.
+White needs about 4 points to catch you.
+You're on the winning side for now.
+Your position is still better than White's.
+Your lead got smaller, but it's still a lead.
+You gave up about 9 points of your lead.
+You gave White a chance to come back.
+Your chances are still good, around 76%.
+KataGo's win rate for Black is 76%.
+You're at 76%.
+You lost about 9 points with S14.
+Playing S14 lost you about 9 points.
+Your stone S14 is part of a group of four.
+The stone on S14 belongs to you.
+The key point is R16.
+The vital point is R16, just next to R17.
+Next, White can play R16.
+I would look at R16.
+White's stones on the left and in the centre are strong.
+You have more territory than White, about 62 points to 59.
+White can't cut there twice.
+Stay calm: you're winning.
+Both groups are safe for now.
+The next move matters more than the last one.
+It doesn't save the group, it only makes it heavier.
+You already had enough stones there.
+There are better points elsewhere on the board.
+You can still fix it.
+White will probably play R16 now.
+Now White can close the door.
+Good news: you still have the lead.
+== turned false
+You are still ahead.
+You are winning.
+You lead by about 5 points.
+You are 5 points ahead now.
+White is behind.
+White is losing.
+Your chance of winning is 70%.
+White's chance is only 30%.
+You are still ahead by about 5 points, so relax.
+White trails by 5 points.
+The score is now B+5.0.
+== taken true
+R15 captures Black's stone at R16.
+White took your stone at R16.
+R15 takes your stone at R16.
+White removed your stone at R16.
+Your stone at R16 is gone.
+White captured your stone at R16.
+You lost your stone at R16.
+White's move takes Black's stone at R16 off the board.

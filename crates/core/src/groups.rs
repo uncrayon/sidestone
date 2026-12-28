@@ -109,7 +109,14 @@ fn describe(p: &Position, g: Group, ownership: &[f32]) -> (u8, GroupFact) {
     } else if matches!(ladder::attack(p, g.stones[0], ladder::NODES), Ladder::Captured(_)) && g.is_one_chain(p) {
         (1, "weak", format!("Only {free}. {} can catch it in a ladder.", name(g.color.other())))
     } else if let Some(h) = held {
-        if h < WEAK { (1, "weak", format!("Not safe yet, with {free}.")) } else { (2, "settled", "Safe for now.".into()) }
+        if h >= WEAK {
+            (2, "settled", "Safe for now.".into())
+        } else if touched(p, &g) {
+            (1, "weak", format!("Not safe yet, with {free}."))
+        } else {
+            // A stone alone in the opening holds nothing yet, but nobody threatens it either.
+            (2, "settled", "No enemy stone is close.".into())
+        }
     } else if g.liberties.len() < FEW_LIBERTIES && g.stones.len() > 1 {
         (1, "weak", format!("Only {free}."))
     } else {
@@ -117,6 +124,11 @@ fn describe(p: &Position, g: Group, ownership: &[f32]) -> (u8, GroupFact) {
     };
     let names = |ps: &[Point]| ps.iter().map(|q| q.gtp(p.size())).collect();
     (rank, GroupFact { color: g.color, stones: names(&g.stones), liberties: names(&g.liberties), status: status.into(), text })
+}
+
+/// Whether an enemy stone is close enough to put these under pressure.
+fn touched(p: &Position, g: &Group) -> bool {
+    p.points().any(|q| p.at(q) == Some(g.color.other()) && g.stones.iter().any(|s| s.distance(q) <= 2))
 }
 
 impl Group {

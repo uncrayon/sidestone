@@ -12,6 +12,8 @@ pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_NODES: usize = 250_000;
 pub const MAX_SIZE: u8 = 19;
 const MAX_PROPS_PER_NODE: usize = 500;
+/// Stones that a file sets up or clears. "AB[aa:ss]" is short and means 361 of them.
+const MAX_SETUP: usize = 1_000_000;
 
 pub type NodeId = usize;
 
@@ -180,6 +182,17 @@ impl Tree {
             }
         }
         setup
+    }
+
+    /// How many points all the set-up of this record names, counted without opening the rectangles.
+    fn setup_size(&self) -> usize {
+        let area = |v: &String| {
+            let (from, to) = v.split_once(':')?;
+            let (a, b) = (read_point(from, self.size)?, read_point(to, self.size)?);
+            Some((usize::from(a.x.abs_diff(b.x)) + 1) * (usize::from(a.y.abs_diff(b.y)) + 1))
+        };
+        let props = self.nodes.iter().flat_map(|n| &n.props).filter(|p| matches!(p.id.as_str(), "AB" | "AW" | "AE"));
+        props.flat_map(|p| &p.values).map(|v| area(v).unwrap_or(1)).sum()
     }
 
     /// Each point of a point list once, rectangles such as "aa:cc" opened up.
@@ -541,7 +554,14 @@ pub fn parse_all(bytes: &[u8]) -> Result<Vec<Result<Tree>>> {
         return Err(SgfError::TooLarge);
     }
     let text = decode(bytes);
-    let games: Vec<_> = read_trees(&text)?.into_iter().map(finish).collect();
+    let mut games: Vec<_> = read_trees(&text)?.into_iter().map(finish).collect();
+    let mut setup = 0;
+    for game in &mut games {
+        setup += game.as_ref().map_or(0, Tree::setup_size);
+        if setup > MAX_SETUP {
+            *game = Err(SgfError::TooManyNodes);
+        }
+    }
     if games.is_empty() { Err(SgfError::NotSgf) } else { Ok(games) }
 }
 
@@ -1125,5 +1145,6 @@ two \: three](;W[cc]VW[];B[gg])(;W[gc]BL[29.5])(;W[]))";
         assert_eq!(refuse("(;SZ[9];B[aa]C[never closed"), SgfError::CutOff);
         assert_eq!(refuse(&format!("({})", ";".repeat(MAX_NODES + 1))), SgfError::TooManyNodes);
         assert_eq!(refuse(&" ".repeat(MAX_BYTES + 1)), SgfError::TooLarge);
+        assert_eq!(refuse(&format!("(;SZ[19]{})", ";AB[aa:ss]".repeat(100_000))), SgfError::TooManyNodes);
     }
 }

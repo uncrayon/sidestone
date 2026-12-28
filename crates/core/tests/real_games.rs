@@ -3,7 +3,7 @@
 //! `signals.txt` is the open share and score spread KataGo's small network gave for each position of
 //! two of them, and `move99.json` the strong network's analyses around one mistake.
 use sidestone_core::board::{Position, parse_move};
-use sidestone_core::check::{Known, Numbers, check};
+use sidestone_core::check::{Known, Proof, check};
 use sidestone_core::coach::{HintStep, ReviewMove, Scene, Terms, better_move, hint, move_note, review};
 use sidestone_core::facts::{Thresholds, move_facts, position_facts};
 use sidestone_core::phase::{PhaseTracker, Signals, alone, along};
@@ -166,15 +166,16 @@ fn notes_from_the_board_alone_are_true_for_every_move() {
         let size = g.start.size();
         let allowed: HashSet<String> = positions[0].points().map(|p| p.gtp(size)).collect();
         let mut terms = Terms::new("2 dan");
-        for (p, (c, at)) in positions.iter().zip(&g.moves) {
+        for (pair, (c, at)) in positions.windows(2).zip(&g.moves) {
+            let p = &pair[0];
             let m = move_facts(p, *c, at, None, None, &Thresholds::default());
             let note = move_note(&m, &Scene { before: p, before_analysis: None, after_analysis: None, you: None }, &mut terms);
             assert!(m.verdict.is_none() && !note.text.is_empty());
-            // Before the move, so that captured stones are still there. The move itself is not.
-            let text = note.text.replacen(&format!("[[{at}]]"), "The move", 1);
-            let known = Known { position: p, allowed: &allowed, numbers: &Numbers::default(), you: None };
-            let checked = check(&text, &known);
-            assert_eq!(checked.removed, 0, "move {}: {text}", m.move_number);
+            // After the move, as an answer is checked: captured stones are gone, and only the facts know of them.
+            let mut proof = Proof::default();
+            proof.add_last_move(&m);
+            let known = Known { position: &pair[1], allowed: &allowed, proof: &proof, you: None };
+            assert_eq!(check(&note.text, &known).removed, 0, "move {}: {}", m.move_number, note.text);
         }
     }
 }
@@ -188,7 +189,7 @@ fn a_review_counts_only_what_the_engine_checked() {
         let mut facts = move_facts(&p, Color::Black, "S14", pair.map(|x| x.0), pair.map(|x| x.1), &Thresholds::default());
         facts.move_number = number;
         let note = move_note(&facts, &scene, &mut Terms::new("1d"));
-        ReviewMove { facts, phase, note, board: p.board_string() }
+        ReviewMove { facts, phase, note, open: true, board: p.board_string() }
     };
     let one = review(&[entry(1, false, Phase::Opening), entry(99, true, Phase::Middle)], Some(Color::Black));
     assert_eq!((one.analysed, one.total, one.moves.len()), (1, 2, 1));
@@ -196,8 +197,48 @@ fn a_review_counts_only_what_the_engine_checked() {
     assert_eq!(one.practise, None, "one mistake is no habit");
     assert_eq!(one.phases.iter().map(|p| p.lost.round()).collect::<Vec<_>>(), [0.0, 9.0]);
 
+    // The pass that ends the game never gets a verdict, and does not keep the review unfinished.
+    let mut pass = entry(100, false, Phase::Finished);
+    pass.open = false;
+    let done = review(&[entry(99, true, Phase::Middle), pass], Some(Color::Black));
+    assert_eq!((done.analysed, done.total, done.headline.as_str()), (1, 1, "One of your moves cost 9 points."));
+
+    // The table of phases counts small losses too, so the headline names them.
+    let mut small = entry(150, true, Phase::Endgame);
+    (small.facts.verdict, small.facts.loss) = (Some(Verdict::Slack), Some(3.2));
+    let mixed = review(&[entry(99, true, Phase::Middle), small], Some(Color::Black));
+    assert_eq!(mixed.headline, "One of your moves cost 9 points. Smaller losses add up to another 3 points.");
+
     let two = review(&[entry(99, true, Phase::Middle), entry(123, true, Phase::Middle)], Some(Color::Black));
     assert_eq!(two.headline, "Two of your moves cost 18 points, all in the middle game.");
     assert_eq!(two.practise.unwrap().title, "Urgent before big");
     assert_eq!(review(&[entry(99, true, Phase::Middle)], Some(Color::White)).total, 0);
+}
+
+/// A 12 kyu game at move 148: C3 is worth seven points more than anything else, on a map that looks calm.
+#[test]
+fn the_only_good_move_is_never_called_small() {
+    let (p, before, _) = around_99();
+    let calm = |loss: f64| {
+        let mut a = Analysis { ownership: vec![1.0; 361], ..before.clone() };
+        a.candidates.truncate(2);
+        (a.candidates[0].point, a.candidates[1].point) = ("A19".into(), "J1".into());
+        (a.candidates[1].loss, a.candidates[1].visits) = (loss, 7);
+        position_facts(&p, Some(&a), &alone(&p, Some(&a))).opportunities[0].text.clone()
+    };
+    assert_eq!(calm(6.9), "Big. Playing elsewhere would cost about 7 points.");
+    assert_eq!(calm(2.0), "Playing elsewhere would cost about 2 points.");
+    // Under a point and a half nothing is urgent, whatever stands there.
+    assert_eq!(calm(0.6), "Small. Most of this area is decided.");
+}
+
+#[test]
+fn a_fight_is_no_endgame() {
+    let p = positions(&games()[PLAYED]).swap_remove(200);
+    let read = |swing: f64| {
+        let mut tracker = PhaseTracker::default();
+        let signals = Signals { undecided: Some(0.14), spread: Some(0.67), swing: Some(swing), ..Signals::read(&p, None) };
+        (0..9).map(|n| tracker.advance(&signals, 200 + n)).last()
+    };
+    assert_eq!((read(1.0), read(7.0)), (Some(Phase::Endgame), Some(Phase::Middle)));
 }

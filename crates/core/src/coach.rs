@@ -134,7 +134,15 @@ pub fn move_note(m: &MoveFacts, scene: &Scene, terms: &mut Terms) -> Note {
         said.retain(|s| !s.contains(&named));
     }
     if lost && said.len() < 2 {
-        said.push(format!("KataGo sees more in another move, by about {}. The board alone does not show why.", points(m.loss.unwrap_or(0.0))));
+        let size = scene.before.size();
+        let better = m.best.as_ref().map(|b| Point::from_gtp(&b.point, size)).filter(|b| *b != Point::from_gtp(&m.point, size));
+        let place = match better {
+            Some(None) => "in a pass".into(),
+            Some(Some(b)) if Point::from_gtp(&m.point, size).is_none_or(|at| region(at, size) != region(b, size)) => in_region(region(b, size)),
+            Some(Some(_)) => "in another move close by".into(),
+            None => "in another move".into(),
+        };
+        said.push(format!("KataGo sees about {} more {place}.", points(m.loss.unwrap_or(0.0))));
         engine = true;
     }
     said.truncate(3);
@@ -280,6 +288,10 @@ fn held_after(m: &MoveFacts, scene: &Scene, points: &[String]) -> Option<f64> {
 fn harmless(w: &Motif, m: &MoveFacts, scene: &Scene) -> bool {
     let same = |f: &Motif| f.kind == w.kind && f.points.iter().any(|p| w.points.contains(p));
     let used = m.punish.first().is_some_and(|p| w.points.contains(p));
+    if w.kind == "cuttingPoint" {
+        // The empty point comes first. A cut the opponent does not go for costs nothing now.
+        return m.best_motifs.iter().any(same) || !w.points.first().is_some_and(|cut| m.punish.contains(cut));
+    }
     m.best_motifs.iter().any(same) || !used && held_after(m, scene, &w.points).is_some_and(|h| h > 0.8)
 }
 
@@ -293,6 +305,12 @@ fn undone<'a>(m: &'a MoveFacts, scene: &Scene, voice: &Voice, chips: &mut Vec<&'
     let other = voice.who(m.color.other());
     let best = m.best.as_ref().map(|b| b.point.as_str()).filter(|b| *b != m.point);
     let mut found: Vec<Undone> = vec![];
+    let size = scene.before.size();
+    let at = Point::from_gtp(&m.point, size);
+    if at.is_none() {
+        let two = match other { "You" => "gives you", _ if voice.you == Some(m.color) => "gives your opponent", "Black" => "gives Black", _ => "gives White" };
+        found.push(Undone { text: format!("A pass {two} two moves in a row."), by_engine: false });
+    }
     if let Some(w) = warnings(m).find(|w| !lost_already(w, m.color, scene) && !harmless(w, m, scene)) {
         chips.push(w);
         let gives_away = best.is_some_and(|b| w.text.contains(&format!("[[{b}]]")));
@@ -308,24 +326,44 @@ fn undone<'a>(m: &'a MoveFacts, scene: &Scene, voice: &Voice, chips: &mut Vec<&'
         found.retain(|f| !f.text.split("[[").skip(1).any(|p| text.contains(&format!("[[{}", p.split("]]").next().unwrap_or("")))));
         found.push(Undone { text, by_engine: true });
     }
+    if let Some(text) = missed(m, voice) {
+        found.push(Undone { text, by_engine: true });
+    }
     if best.is_some() && best == m.punish.first().map(String::as_str) {
         let turn = if other == "You" { "it is your turn".into() } else { format!("{other} can play there first") };
         found.push(Undone { text: format!("There is a point both sides want, and now {turn}."), by_engine: true });
     }
-    let missed = |kinds: &[&str]| m.best_motifs.iter().any(|f| kinds.contains(&f.kind.as_str()));
-    if missed(&["saveFromAtari"]) && !m.motifs.iter().any(|f| matches!(f.kind.as_str(), "leftInAtari" | "saveFromAtari")) {
-        found.push(Undone { text: format!("{} stones in atari needed help first.", capital(&voice.whose(m.color))), by_engine: true });
-    } else if missed(&["capture"]) {
-        found.push(Undone { text: "There were stones to capture.".into(), by_engine: true });
+    // Nothing is beside it to live from or to press, and most of the board is empty.
+    let open = scene.before.stone_count() * 3 < usize::from(size) * usize::from(size);
+    let alone = |at: &Point| scene.before.points().all(|q| scene.before.at(q).is_none() || q.distance(*at) > 2);
+    if let Some(at) = at.filter(|at| at.line(size) <= 2 && open && alone(at)) {
+        let line = if at.line(size) == 1 { "on the edge has few free points and surrounds nothing" } else { "on the second line surrounds very little" };
+        found.push(Undone { text: format!("A lone stone {line}, and large areas are still open."), by_engine: false });
     }
-    let size = scene.before.size();
-    if let (Some(at), Some(best)) = (Point::from_gtp(&m.point, size), best.and_then(|b| Point::from_gtp(b, size)))
-        && at.distance(best) > size / 3
-    {
-        found.push(Undone { text: "More was at stake in another part of the board.".into(), by_engine: true });
+    // The part of the board may be told, the point may not.
+    let far = |b: &Point| at.is_none_or(|at| at.distance(*b) > size / 3 && region(at, size) != region(*b, size));
+    if let Some(best) = best.and_then(|b| Point::from_gtp(b, size)).filter(far) {
+        found.push(Undone { text: format!("More was at stake {}.", in_region(region(best, size))), by_engine: true });
     }
     found.truncate(2);
     found
+}
+
+/// What the better move does that the played one does not, without saying where.
+fn missed(m: &MoveFacts, voice: &Voice) -> Option<String> {
+    let did = |kind: &str| m.motifs.iter().any(|f| f.kind == kind);
+    let kinds = ["saveFromAtari", "capture", "doubleAtari", "cut", "connect", "atari", "cornerOpen"];
+    let kind = kinds.into_iter().find(|k| !did(k) && !(*k == "saveFromAtari" && did("leftInAtari")) && m.best_motifs.iter().any(|f| f.kind == *k))?;
+    let (mine, theirs) = (voice.whose(m.color), voice.side(m.color.other()));
+    Some(match kind {
+        "saveFromAtari" => format!("{} stones in atari needed help first.", capital(&mine)),
+        "capture" => "There were stones to capture.".into(),
+        "doubleAtari" => format!("One move could put {theirs} stones in atari in two places."),
+        "cut" => format!("There was a move that cuts {theirs} stones apart."),
+        "connect" => format!("{} stones can still be cut apart, and there was a move that joins them.", capital(&mine)),
+        "atari" => format!("There was a move that puts {theirs} stones in atari."),
+        _ => "A corner was still empty.".into(),
+    })
 }
 
 /// Whether the engine had given up these stones before the move, so that leaving them is no mistake.
@@ -352,14 +390,18 @@ fn gained(m: &MoveFacts, scene: &Scene, voice: &Voice) -> Option<String> {
     Some(format!("It makes {} {} safer.", voice.whose(m.color), stones_at(&helped, scene)))
 }
 
-/// Up to two groups of a colour whose hold changed as asked, with their size and the stone nearest to the move.
+/// Up to two groups of a colour near the move, or near the better one, whose hold changed as asked, with their size and the stone nearest to the move.
 fn shifts(m: &MoveFacts, scene: &Scene, color: Color, changed: impl Fn(f64, f64) -> bool) -> Option<Vec<(usize, Point)>> {
     let (before, after) = comparable(scene.before_analysis, scene.after_analysis)?;
-    let at = Point::from_gtp(&m.point, scene.before.size())?;
+    let size = scene.before.size();
+    let at = Point::from_gtp(&m.point, size)?;
+    // Far away the map swings with whose turn it is, wherever the move was played.
+    let best = m.best.as_ref().filter(|_| m.verdict >= Some(Verdict::Slack)).and_then(|b| Point::from_gtp(&b.point, size));
+    let close = |s: &Point| s.distance(at) <= size / 3 || best.is_some_and(|b| s.distance(b) <= size / 3);
     let mut played = scene.before.clone();
     played.play_record(m.color, Some(at)).ok()?;
     let mut found: Vec<(f64, usize, Point)> = vec![];
-    for g in groups(&played).into_iter().filter(|g| g.color == color) {
+    for g in groups(&played).into_iter().filter(|g| g.color == color && g.stones.iter().any(close)) {
         // The new stone has no "before", so the change is measured on the stones that were there.
         let old: Vec<Point> = g.stones.iter().copied().filter(|&s| s != at).collect();
         let (Some(was), Some(is)) = (hold(scene.before, &old, color, &before.ownership), hold(scene.before, &old, color, &after.ownership)) else { continue };
@@ -423,7 +465,7 @@ pub fn hint(step: HintStep, p: &Position, analysis: Option<&Analysis>, facts: &P
             format!("Look {place} first.{why}")
         }
         HintStep::Idea => {
-            let (text, kind) = idea_hint(&found, p.to_play(), &voice).unwrap_or_else(|| (weak_near(at, p, facts, &voice), None));
+            let (text, kind) = idea_hint(&found, p.to_play(), &voice).unwrap_or_else(|| (quiet_idea(at, p, a, facts, &voice), None));
             if let Some(label) = kind.and_then(label) {
                 sources.push(Source { kind: SourceKind::Board, label: label.into() });
             }
@@ -454,8 +496,8 @@ fn count_visits(n: u32) -> String {
     format!("{n} visit{}", if n == 1 { "" } else { "s" })
 }
 
-/// When the move itself has no plain name, the groups beside it say what it is about.
-fn weak_near(at: Point, p: &Position, facts: &PositionFacts, voice: &Voice) -> String {
+/// When the move itself has no plain name, the groups beside it and the map say what it is about.
+fn quiet_idea(at: Point, p: &Position, a: &Analysis, facts: &PositionFacts, voice: &Voice) -> String {
     let near = |color: Color| {
         facts.groups.iter().any(|g| {
             let close = |s: &String| Point::from_gtp(s, p.size()).is_some_and(|s| s.distance(at) <= 2);
@@ -467,7 +509,14 @@ fn weak_near(at: Point, p: &Position, facts: &PositionFacts, voice: &Voice) -> S
     } else if near(p.to_play().other()) {
         format!("{} stones there are not safe yet. Find the point they need most.", capital(&voice.side(p.to_play().other())))
     } else {
-        "Ask which point there both sides would like to have.".into()
+        let me = p.to_play();
+        let around: Vec<Point> = p.points().filter(|q| q.distance(at) <= 1).collect();
+        match hold(p, &around, me, &a.ownership) {
+            Some(h) if h > 0.5 => format!("The points there are nearly {}. Find the move that closes the border.", if voice.you == Some(me) { "yours".into() } else { voice.side(me) }),
+            Some(h) if h < -0.5 => format!("Find the move that makes {} area there smaller.", voice.side(me.other())),
+            _ if at.line(p.size()) <= 2 => "The border at the edge is still open. Find the move that settles it.".into(),
+            _ => "Nobody owns the points there yet. Find the one both sides would like to have.".into(),
+        }
     }
 }
 
@@ -542,6 +591,8 @@ pub struct ReviewMove {
     pub facts: MoveFacts,
     pub phase: Phase,
     pub note: Note,
+    /// The engine can judge it: not the pass that ends the game, for one.
+    pub open: bool,
     /// The board after the move, as `Position::board_string` writes it.
     pub board: String,
 }
@@ -589,13 +640,15 @@ pub fn review(line: &[ReviewMove], you: Option<Color>) -> Review {
             _ => phases.push(PhaseLoss { phase: m.phase, from: n, to: n, lost }),
         }
     }
-    let total = line.iter().filter(mine).count();
+    let total = line.iter().filter(mine).filter(|m| m.open || m.facts.verdict.is_some()).count();
     let analysed = line.iter().filter(mine).filter(|m| m.facts.verdict.is_some()).count();
     let mut mistakes: Vec<&ReviewMove> = line.iter().filter(mine).filter(|m| m.facts.verdict >= Some(Verdict::Mistake)).collect();
     let practise = theme(&mistakes);
     mistakes.sort_by(|a, b| cost(b).total_cmp(&cost(a)));
+    let large: f64 = mistakes.iter().map(|m| cost(m)).sum();
+    let all: f64 = phases.iter().map(|p| p.lost).sum();
     Review {
-        headline: headline(&mistakes, mistakes.iter().map(|m| cost(m)).sum(), analysed, total, you.is_some()),
+        headline: headline(&mistakes, large, all - large, analysed, total, you.is_some()),
         moves: mistakes.iter().take(WORST).map(|m| ReviewedMove { move_number: m.facts.move_number, note: m.note.clone(), board: m.board.clone() }).collect(),
         phases,
         practise,
@@ -604,20 +657,22 @@ pub fn review(line: &[ReviewMove], you: Option<Color>) -> Review {
     }
 }
 
-fn headline(mistakes: &[&ReviewMove], lost: f64, analysed: usize, total: usize, yours: bool) -> String {
+fn headline(mistakes: &[&ReviewMove], lost: f64, rest: f64, analysed: usize, total: usize, yours: bool) -> String {
     if analysed == 0 {
         return "The engine has not checked this game yet.".into();
     }
     let so_far = if analysed < total { format!(" So far {analysed} of {total} moves are checked.") } else { String::new() };
+    // The table of phases counts these too, so they are named beside the large ones.
+    let smaller = if rest >= 1.0 { format!(" Smaller losses add up to {}{}.", if mistakes.is_empty() { "" } else { "another " }, points(rest)) } else { String::new() };
     if mistakes.is_empty() {
-        return format!("No {}mistakes found.{so_far}", if yours { "" } else { "large " });
+        return format!("No {}mistakes found.{smaller}{so_far}", if yours { "" } else { "large " });
     }
     let n = mistakes.len();
     let moves = format!("{} {}{}", capital(&number(n)), if yours { "of your move" } else { "move" }, if yours || n > 1 { "s" } else { "" });
     let phase = mistakes[0].phase;
     let place = if n > 1 && mistakes.iter().all(|m| m.phase == phase) { format!(", all in the {}", phase_name(phase)) } else { String::new() };
     let sum = if n > 1 && place.is_empty() { " in all" } else { "" };
-    format!("{moves} cost {}{sum}{place}.{so_far}", points(lost))
+    format!("{moves} cost {}{sum}{place}.{smaller}{so_far}", points(lost))
 }
 
 fn phase_name(phase: Phase) -> &'static str {
@@ -730,6 +785,90 @@ mod tests {
         assert!(note(0.0, "D7", "D7").contains(blames));
         assert!(!note(0.99, "D7", "G7").contains(blames), "the engine holds the stone for safe and plays elsewhere");
         assert!(!note(0.0, "G7", "G7").contains(blames), "the engine's own move leaves it too");
+    }
+
+    /// What the coach says to Black, who loses 7 points at `at`, where `best` was better and `reply` follows.
+    fn told(board: &str, at: &str, best: &str, reply: &str, maps: [Vec<f32>; 2]) -> String {
+        let p = Position::from_board(board, Rules::Japanese, 6.5, Color::Black).unwrap();
+        let [was, is] = maps;
+        let (b, a) = (checked(was, 0.0, best, 40), checked(is, -7.0, reply, 40));
+        let m = crate::facts::move_facts(&p, Color::Black, at, Some(&b), Some(&a), &Default::default());
+        move_note(&m, &Scene { before: &p, before_analysis: Some(&b), after_analysis: Some(&a), you: Some(Color::Black) }, &mut Terms::new("1d")).text
+    }
+
+    #[test]
+    fn a_plain_blunder_gets_a_plain_reason() {
+        let maps = || [vec![0.0; 81], vec![0.0; 81]];
+        let few = "
+            .........
+            .........
+            ......O..
+            .........
+            .........
+            .........
+            ..X......
+            .........
+            .........";
+        let pass = told(few, "pass", "E5", "E5", maps());
+        assert!(pass.contains("A pass gives your opponent two moves in a row.") && pass.contains("both sides want"), "{pass}");
+        let corner = told(few, "J1", "C7", "E5", maps());
+        assert!(corner.contains("A lone stone on the edge has few free points and surrounds nothing, and large areas are still open. More was at stake in the upper left."), "{corner}");
+        assert!(!corner.contains("C7") && !pass.contains("E5"));
+        // Close by, the part of the board says nothing new.
+        let near = told(few, "E4", "E5", "C6", maps());
+        assert!(near.ends_with("KataGo sees about 7 points more in another move close by."), "{near}");
+    }
+
+    #[test]
+    fn a_missed_cut_is_the_reason_and_stays_without_its_point() {
+        let board = "
+            .........
+            .........
+            ..OX.....
+            ...O.....
+            .........
+            .........
+            .........
+            .........
+            .........";
+        let text = told(board, "H2", "C6", "H8", [vec![0.0; 81], vec![0.0; 81]]);
+        assert!(text.contains("There was a move that cuts your opponent's stones apart.") && !text.contains("C6"), "{text}");
+    }
+
+    #[test]
+    fn a_cut_the_opponent_does_not_go_for_is_no_reason() {
+        let board = "
+            .........
+            ...X.....
+            ...XO....
+            ....X....
+            ..O.X....
+            .........
+            .........
+            .........
+            .........";
+        let blames = "It leaves a cutting point";
+        let at = |reply: &str| told(board, "E4", "H2", reply, [vec![0.0; 81], vec![0.0; 81]]);
+        assert!(at("D6").contains(blames), "{}", at("D6"));
+        assert!(!at("G2").contains(blames), "{}", at("G2"));
+    }
+
+    #[test]
+    fn stones_far_from_the_move_are_left_out() {
+        let board = "
+            .........
+            .X.......
+            .........
+            .........
+            .........
+            .........
+            .........
+            .......X.
+            .........";
+        let mut safe = vec![0.0; 81];
+        (safe[9 + 1], safe[7 * 9 + 7]) = (0.9, 0.9);
+        let text = told(board, "G3", "G2", "E5", [safe, vec![0.0; 81]]);
+        assert!(text.contains("much less safe") && !text.contains("B8"), "{text}");
     }
 
     #[test]

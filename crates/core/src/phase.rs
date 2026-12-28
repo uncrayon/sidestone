@@ -17,6 +17,8 @@ const CLOSED: f64 = 0.16;
 const REOPENED: f64 = 0.30;
 /// Score spread per board line. A fight that decides the game keeps it high while the map looks calm.
 const CALM: f64 = 1.1;
+/// Points the worst of the engine's own candidates loses while a fight goes on. Under it the borders are left.
+const FIGHT: f64 = 5.0;
 /// Without an engine: the share of the board under stones, or that together with small areas one
 /// colour encloses.
 const FILLED: f64 = 0.55;
@@ -56,13 +58,17 @@ impl Signals {
 
     fn endgame(&self) -> bool {
         match (self.undecided, self.spread) {
-            (Some(u), Some(s)) => u <= CLOSED && s <= CALM,
+            (Some(u), Some(s)) => u <= CLOSED && s <= CALM && !self.fight(),
             _ => self.fullness >= FILLED || self.fullness >= 0.35 && self.enclosed >= ENCLOSED,
         }
     }
 
     fn fighting_again(&self) -> bool {
-        self.undecided.is_some_and(|u| u >= REOPENED)
+        self.undecided.is_some_and(|u| u >= REOPENED) || self.fight()
+    }
+
+    fn fight(&self) -> bool {
+        self.swing.is_some_and(|v| v >= FIGHT)
     }
 }
 
@@ -162,7 +168,7 @@ pub fn alone(p: &Position, analysis: Option<&Analysis>) -> PhaseReading {
 }
 
 fn reason(phase: Phase, since: u32, s: &Signals, p: &Position, analysis: Option<&Analysis>) -> String {
-    let swing = s.swing.filter(|&v| v >= 1.5).map(points);
+    let swing = s.swing.filter(|&v| v >= 1.5).map_or(String::new(), |v| format!(" The wrong move can cost about {}.", points(v)));
     match phase {
         Phase::Finished => "Both players passed, so the game is over.".into(),
         Phase::Opening => "Most of the board is still open.".into(),
@@ -175,12 +181,12 @@ fn reason(phase: Phase, since: u32, s: &Signals, p: &Position, analysis: Option<
                 1 => "One group is not safe yet.".into(),
                 n => format!("{} are not safe yet.", capital(&count(n, "group"))),
             };
-            swing.map_or(fights.clone(), |v| format!("{fights} The wrong move can cost about {v}."))
+            format!("{fights}{swing}")
         }
         Phase::Endgame => {
             let start = if since > 0 { format!("Endgame since move {since}.") } else { "This is the endgame.".into() };
             let state = if s.undecided.is_some() { "Most areas are decided, and the borders are left." } else { "Most of the board is filled." };
-            format!("{start} {state}")
+            format!("{start} {state}{swing}")
         }
     }
 }
