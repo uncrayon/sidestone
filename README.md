@@ -48,8 +48,9 @@ Language models are often wrong about Go, and they sound sure of themselves. So 
 
 1. **The engine judges.** A move is only called a mistake after the strong network has looked at the position before and
    after it. When the result is close to the limit, both positions get a longer second look first. On a slow
-   computer the rest of the game gets a short look by the same network, and every move that may be a mistake is then
-   checked in full before the app says so.
+   computer the rest of the game gets a short look by the same network first. Every move that seems to lose much is then
+   checked in full before the app calls it a mistake. A short look can miss one, so the review says how many moves had
+   nothing more.
 2. **Rules explain.** Captures, atari, cuts and ladders are read from the board by ordinary code. The coach's own notes
    are built from these facts and from the engine's numbers. No model is needed.
 3. **The model only puts facts into words.** It gets the facts and can look things up in the open game, but it is told

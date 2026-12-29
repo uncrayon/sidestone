@@ -1,6 +1,6 @@
 //! What happens when KataGo does not run, with a small script in its place.
 #![cfg(unix)]
-use sidestone_core::types::{Depth, Line, Rules};
+use sidestone_core::types::{Color, Depth, Line, Play, Rules};
 use sidestone_engine::*;
 use std::os::unix::fs::PermissionsExt;
 use std::future::Future;
@@ -186,9 +186,43 @@ async fn a_slow_computer_gets_the_light_way_by_itself_and_keeps_it() {
     assert_eq!(next.pace(), seen[3], "known at the next start");
     next.open_board(19, false);
     assert!(next.pace().light && next.pace().seconds.is_none());
-    // The person has the last word, and other visits are timed on their own.
+    // The person has the last word. Other visits are timed on their own, and until then the way stays,
+    // unless they are so few that a check must be fast.
     next.configure(EngineSettings { judging: Judging::Thorough, ..settings(&b.dir) }).await;
     assert!(!next.pace().light);
     next.configure(EngineSettings { checked_visits: 41, ..settings(&b.dir) }).await;
+    assert_eq!(next.pace(), Pace { light: true, seconds: None });
+    next.configure(EngineSettings { checked_visits: 20, ..settings(&b.dir) }).await;
     assert_eq!(next.pace(), Pace::default());
+}
+
+/// Answers all positions of a question at once after three seconds, and tells before how far it is.
+const LONG: &str = r#"#!/bin/sh
+if [ "$1" = version ]; then echo "KataGo v1.19.0"; echo "Using Eigen(CPU) backend"; exit 0; fi
+echo start >> "$(dirname "$0")/starts"
+echo "Started, ready to begin handling requests" >&2
+own=$(yes 0.0 | head -n 81 | paste -sd, -)
+tell() { echo "{\"id\":\"$1\",\"turnNumber\":$2,\"isDuringSearch\":$3,\"moveInfos\":[],\"rootInfo\":{\"visits\":$4,\"winrate\":0.5,\"scoreLead\":0.0},\"ownership\":[$own]}"; }
+while read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"id":"\(q[0-9]*\)".*/\1/p')
+  [ -n "$id" ] || continue
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.3
+    case "$line" in *reportDuringSearchEvery*) tell "$id" 0 true "$i";; esac
+  done
+  for turn in 0 1 2; do tell "$id" "$turn" false 16; done
+done
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_sweep_of_a_game_is_not_taken_for_a_stuck_engine() {
+    let b = bench("sweep", LONG);
+    // Without a sign of life it would be ended after 1.2 seconds.
+    b.engine.look_after_every(Duration::from_millis(50));
+    let mut line = empty();
+    line.moves = ["E5", "C3"].iter().zip([Color::Black, Color::White]).map(|(p, color)| Play { color, point: (*p).into() }).collect();
+    let seen = std::sync::Mutex::new(vec![]);
+    b.engine.analyse_game(&line, Depth::Quick, Priority::Background, |turn, a| seen.lock().unwrap().push((turn, a.visits))).await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), [(0, 16), (1, 16), (2, 16)], "only whole searches count");
+    assert_eq!(starts(&b), 1);
 }

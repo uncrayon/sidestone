@@ -413,6 +413,51 @@ async fn the_light_way_finds_the_same_large_mistakes_with_less_work() {
     assert!(same >= 2 && less > 1.1, "{same} {less}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_comes_to_its_end_when_the_visits_change_while_it_runs() {
+    let Some(b) = bench("visits").await else { return };
+    let sgf = "(;GM[1]SZ[9]KM[6.5];B[ee];W[gc];B[gd];W[fc];B[aa];W[hd];B[he];W[hc];B[cc];W[ia];B[cg])";
+    let library = b.app.library().await.unwrap();
+    let id = library.save(None, &sidestone_core::sgf::Tree::parse(sgf.as_bytes()).unwrap()).unwrap();
+    let set = async |visits, judging| {
+        let mut settings = b.app.settings.get();
+        (settings.engine.checked_visits, settings.engine.judging) = (visits, judging);
+        b.app.change_settings(settings).await.unwrap();
+    };
+    set(40, Judging::Light).await;
+    b.app.open_game(id).await.unwrap();
+    wait(&b.app, 60, "the first check", |v| (v.analysis.as_ref()?.depth == Depth::Checked).then_some(())).await;
+    // Not in step with the checks, so that some run just then.
+    for (i, visits) in [100, 20, 40, 100, 20, 60].into_iter().enumerate() {
+        b.app.step(1).unwrap();
+        tokio::time::sleep(Duration::from_millis(300 + 170 * i as u64)).await;
+        set(visits, if i % 3 == 2 { Judging::Thorough } else { Judging::Light }).await;
+    }
+    for (visits, judging) in [(60, Judging::Light), (60, Judging::Thorough), (30, Judging::Light)] {
+        set(visits, judging).await;
+        let from = Instant::now();
+        loop {
+            let review = b.app.review().await.unwrap();
+            if review.analysed == review.total { break }
+            assert!(from.elapsed() < Duration::from_secs(120), "{} of {}", review.analysed, review.total);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // A quiet moment later the engine has nothing left to do.
+        let mut before = b.app.engine.work();
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let now = b.app.engine.work();
+            if now == before { break }
+            assert!(from.elapsed() < Duration::from_secs(180), "it goes on for ever");
+            before = now;
+        }
+        let v = b.app.current().unwrap();
+        assert!(v.line.iter().all(|m| m.verdict.is_some() && !m.checking));
+        assert!(judging == Judging::Light || v.line.iter().all(|m| !m.short));
+    }
+    b.app.close().await;
+}
+
 /// For whole games of your own: SIDESTONE_RECORDS names SGF files, separated as in PATH.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_light_way_on_whole_records() {

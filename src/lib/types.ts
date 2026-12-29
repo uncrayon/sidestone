@@ -19,7 +19,7 @@ export interface GameInfo { black: string; white: string; blackRank: string; whi
 
 // --- the open game ---
 export type GameKind = "play" | "record";
-export interface MoveItem { node: number; number: number; color: Color; point: string; verdict: Verdict | null; loss: number | null; scoreAfter: number | null; key: boolean; /** It may be a mistake, and a longer look has still to tell. */ checking?: boolean }
+export interface MoveItem { node: number; number: number; color: Color; point: string; verdict: Verdict | null; loss: number | null; scoreAfter: number | null; key: boolean; /** It may be a mistake, and a longer look has still to tell. */ checking?: boolean; /** Its verdict rests on a short look at both sides. */ short?: boolean }
 export type ThreadEntry =
   | { id: string; kind: "note"; moveNumber: number; note: Note; canTakeBack: boolean }
   | { id: string; kind: "question"; moveNumber: number; text: string }

@@ -144,6 +144,8 @@ impl Engine {
         query["reportDuringSearchEvery"] = json!(0.5);
         let read = |r: &Reply| to_analysis(r, line.to_play, ask.depth, &network);
         let reply = self.0.search(slot, query, ask.priority, |r| if let Some(a) = read(r) { partial(a) }).await?;
+        // The network was changed while this ran, and the new one may have answered under the old name.
+        if self.plan(ask)?.0 != network { return Err(Error::Cancelled); }
         let a = read(&reply).ok_or_else(no_answer)?;
         self.0.desk.cache.lock().unwrap().put(key, a.clone());
         Ok(a)
@@ -244,7 +246,7 @@ impl Inner {
                         self.desk.visits.fetch_add(visits(&r), Ordering::Relaxed);
                         self.desk.searches.fetch_add(1, Ordering::Relaxed);
                     }
-                    if let Some((from, traffic)) = clock && self.desk.traffic.borrow().begun == traffic.begun { self.timed(size, from.elapsed()); }
+                    if let Some((from, traffic)) = clock && self.desk.traffic.borrow().begun == traffic.begun && wanted == u64::from(self.checked_visits()) { self.timed(size, from.elapsed()); }
                     return Ok(r);
                 }
                 Err(NextError::Rejected(why)) => return Err(Error::Position(why)),
@@ -261,11 +263,14 @@ impl Inner {
             let mut q = query(&cut(line, turns.iter().copied().max().unwrap_or(0)), visits, ask)?;
             q["analyzeTurns"] = json!(turns);
             q["priority"] = json!(ask.priority as i32);
+            // As in `search`: the first position may be long in coming on a slow computer.
+            q["reportDuringSearchEvery"] = json!(2.0);
             let process = self.process(slot, line.size).await?;
             let Ok(mut ticket) = process.ask(q, turns.len()) else { count_death(&process, &mut deaths)?; continue };
             loop {
                 match ticket.next().await {
                     None => return Ok(()),
+                    Some(Ok(r)) if r.is_during_search => {}
                     Some(Ok(r)) => {
                         turns.retain(|t| *t != r.turn_number);
                         each(r.turn_number, &r);

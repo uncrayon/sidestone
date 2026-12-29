@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/backend";
 import { isLive, rankText, toXY } from "../lib/board";
-import { noVerdicts } from "../lib/engine";
+import { canCheck, noVerdicts, shortLooks } from "../lib/engine";
 import { parseRich } from "../lib/rich";
 import { toast, useStore } from "../lib/store";
 import type { GameView, MoveItem, Review as Findings } from "../lib/types";
@@ -104,7 +104,9 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
   // Moves that may be mistakes, and wait for the longer look that decides it.
   const open = running ? game.line.filter((m) => m.checking && (!game.you || m.color === game.you)).length : 0;
   const without = noVerdicts(engine);
-  const noEngine = engine && (engine.state === "missing" || engine.state === "failed" || without);
+  const noEngine = engine && !canCheck(engine);
+  // Not while the engine works: more of them come and go then.
+  const short = review && (!running || noEngine) ? game.line.filter((m) => m.short && (!game.you || m.color === game.you)).length : 0;
   return (
     <main className="view-main view-page">
       <div className="view-review">
@@ -133,7 +135,8 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
           <>
             <Turns line={game.line} review={review} onGoto={onGoto} />
             {review.analysed > 0 && <Summary line={game.line} review={review} running={running} />}
-            <Again game={game} review={review} running={running} onGoto={onGoto} onTry={onTry} />
+            <Again game={game} review={review} running={running} sure={short === 0} onGoto={onGoto} onTry={onTry} />
+            {short > 0 && <p className="go-caption go-dim">{shortLooks(short, !noEngine)}</p>}
           </>
         )}
       </div>
@@ -164,11 +167,11 @@ const Tile = ({ label, title, text }: { label: string; title: string; text: stri
   <div className="go-note view-tile"><span className="go-dim go-caption">{label}</span><b>{title}</b><span className="go-caption go-dim">{text}</span></div>
 );
 
-function Again({ game, review, running, onGoto, onTry }: { game: GameView; review: Findings; running: boolean; onGoto: (move: number) => void; onTry: (move: number) => void }) {
+function Again({ game, review, running, sure, onGoto, onTry }: { game: GameView; review: Findings; running: boolean; /** Every move was checked in full. */ sure: boolean; onGoto: (move: number) => void; onTry: (move: number) => void }) {
   const { moves } = review;
   if (moves.length === 0) {
     if (running) return null;
-    return <div className="view-notice"><Icon name="check" className="view-ok" /><span>No move cost enough to be a mistake. Well played.</span></div>;
+    return <div className="view-notice"><Icon name="check" className="view-ok" /><span>{sure ? "No move cost enough to be a mistake. Well played." : "No mistake was found."}</span></div>;
   }
   const { size } = game.info;
   return (

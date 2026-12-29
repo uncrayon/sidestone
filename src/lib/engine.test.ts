@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { judgingSays } from "./engine";
+import { canCheck, judgingSays, shortLooks } from "./engine";
 import type { EngineStatus } from "./types";
 
 const engine = (light: boolean, seconds: number | null) => ({ state: "ready", judging: { light, seconds } }) as EngineStatus;
@@ -20,4 +20,17 @@ test("claims no time before one was measured", () => {
 
 test("with very few visits there is nothing to save", () => {
   expect(judgingSays("light", 4, engine(false, 1))).toMatch(/^Thorough/);
+});
+
+test("promises no check when the strong network does not run", () => {
+  expect(canCheck(null)).toBe(true);
+  expect(canCheck({ ...engine(true, 4), checkedAvailable: true })).toBe(true);
+  expect(canCheck({ ...engine(true, 4), checkedAvailable: false, message: "The strong network does not run." })).toBe(false);
+  expect(canCheck({ ...engine(true, 4), state: "failed", checkedAvailable: true })).toBe(false);
+});
+
+test("says what a short look is worth", () => {
+  expect(shortLooks(1, true)).toMatch(/^1 move got a short look only/);
+  expect(shortLooks(12, true)).toMatch(/^12 moves got .* can miss a mistake.* Go to a move/);
+  expect(shortLooks(12, false)).not.toContain("Go to");
 });

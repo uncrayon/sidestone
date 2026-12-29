@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 import { colorName, isLive, lead, type Shown } from "../lib/board";
-import { noVerdicts } from "../lib/engine";
+import { canCheck, noVerdicts } from "../lib/engine";
 import { get, go, gotoMove, set, step, useStore } from "../lib/store";
 import type { GameView, MoveItem, Phase } from "../lib/types";
 import { Icon } from "./Icon";
@@ -28,19 +28,25 @@ function Chance({ letter, danger, title, text, point }: { letter: string; danger
 }
 
 
-const MoveRow = memo(function MoveRow({ move, current, first }: { move: MoveItem; current: boolean; first: boolean }) {
+/** A move that may be a mistake. The icon stands still: dozens of spinners drew the window all the time, also out of sight. */
+const Open = ({ able }: { able: boolean }) => (
+  <span className="go-caption go-dim move-checking" title={able ? "This may be a mistake. A longer look will tell." : "This may be a mistake. The strong network does not run, so it can't be checked."}><Icon name="clock" />{able ? "Checking" : "Not checked"}</span>
+);
+
+const MoveRow = memo(function MoveRow({ move, current, first, able }: { move: MoveItem; current: boolean; first: boolean; able: boolean }) {
   const look = move.verdict && move.verdict !== "good" ? VERDICTS[move.verdict] : null;
   return (
     <button className="go-row go-row-btn move-row" aria-current={current ? "true" : undefined} tabIndex={current || first ? 0 : -1} onClick={() => gotoMove(move.number)}>
       <span className="go-caption go-dim go-num">{move.number}</span>
       <i className={`go-stone go-stone-${move.color === "black" ? "b" : "w"}`} title={colorName(move.color)} />
       <b className="go-spacer">{move.point === "pass" ? "Pass" : move.point}</b>
-      {look ? <span className={`go-verdict go-verdict-${move.verdict}`}><Icon name={look.icon} />{look.word}</span> : move.checking ? <span className="go-caption go-dim move-checking" title="This may be a mistake. A longer look will tell."><Icon name="spinner" />Checking</span> : move.key && <span className="go-source go-source-record"><Icon name="star" />Key move</span>}
+      {look ? <span className={`go-verdict go-verdict-${move.verdict}`}><Icon name={look.icon} />{look.word}</span> : move.checking ? <Open able={able} /> : move.key && <span className="go-source go-source-record"><Icon name="star" />Key move</span>}
     </button>
   );
 });
 
 function MoveList({ view }: { view: GameView }) {
+  const able = useStore((s) => canCheck(s.engine));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const list = ref.current;
@@ -63,7 +69,7 @@ function MoveList({ view }: { view: GameView }) {
   };
   return (
     <div className="moves" ref={ref} role="group" aria-label="Moves" onKeyDown={onKey}>
-      {view.line.map((m) => <MoveRow key={m.node} move={m} current={m.number === view.moveNumber} first={view.moveNumber === 0 && m.number === 1} />)}
+      {view.line.map((m) => <MoveRow key={m.node} move={m} current={m.number === view.moveNumber} first={view.moveNumber === 0 && m.number === 1} able={able} />)}
     </div>
   );
 }
@@ -105,6 +111,7 @@ function Score({ view }: { view: GameView }) {
 export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: Shown; quiet: boolean }) {
   const f = view.facts;
   const without = useStore((s) => noVerdicts(s.engine));
+  const able = useStore((s) => canCheck(s.engine));
   const at = f ? PHASES.findIndex(([id]) => id === f.phase) : -1;
   const areas = shown.opportunities ? (f?.opportunities ?? []) : [];
   // The coach says nothing about a possible mistake before the longer look is done, so this says why it is silent.
@@ -132,7 +139,7 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
           <h2 className="go-group-label">Score by move</h2>
           <ScoreGraph view={view} height={74} />
           <div className="go-caption go-dim go-num graph-ends"><span>1</span><span>Move {view.moveNumber}</span></div>
-          {own?.checking && <p className="go-caption go-dim move-checking phase-text" role="status"><Icon name="spinner" />{own.point === "pass" ? "Checking your pass" : `Checking your move at ${own.point}`}</p>}
+          {own?.checking && able && <p className="go-caption go-dim move-checking phase-text" role="status"><Icon name="spinner" />{own.point === "pass" ? "Checking your pass" : `Checking your move at ${own.point}`}</p>}
         </section>
       )}
       {areas.length > 0 && (

@@ -78,7 +78,7 @@ What you may say:
 - Name a point only if it stands in the facts, a tool result, the game or the question, and always write it as [[S14]]: the column letter and row number inside double square brackets. Never write a point without the brackets, and put nothing but one point inside them.
 - State a number of points only if a fact or a tool result gives it. Round it, and don't work out new numbers.
 - Scores are from Black's side: 3.5 means Black is ahead by 3.5, -3.5 means White is. Say who is ahead and by how much. `loss` is what a move cost the side that played it.
-- The engine's `depth` is \"quick\" for a rough first estimate: only then say that it is one. \"checked\" is a real check: never call that quick, rough or an estimate. A move without a verdict has not been checked yet: say so, and don't call it good or bad.
+- The engine's `depth` is \"quick\" for a rough estimate by a small network, and \"first\" for a short first look by the strong one: say with either that the score may still change. \"checked\" is a real check: never call that quick, rough or an estimate. A move without a verdict has not been checked yet: say so, and don't call it good or bad.
 - General Go advice that the facts don't prove is welcome when it helps, one sentence at most. End that sentence with [[model]], after its full stop, so the person sees that it is general advice. Never put a point of this game in it.
 - Don't give the better move away. If the context says it was not shown, and the person doesn't ask what to play or what was better, say what the problem is and leave the move out, without hinting at the point. If they ask for it, tell them.
 - When you don't know, say so plainly.
@@ -370,6 +370,16 @@ mod tests {
         assert_eq!(rows[1], " 9 X . . . . . . . . 9");
         assert_eq!(rows[9], " 1 . . . . . . . . O 1");
         assert!(diagram(19, &q.board).is_none());
+    }
+
+    #[test]
+    fn every_depth_of_the_engine_is_explained() {
+        use sidestone_core::types::Depth;
+        // A new one belongs in the list and in the text.
+        for depth in [Depth::Quick, Depth::First, Depth::Checked] {
+            match depth { Depth::Quick | Depth::First | Depth::Checked => {} }
+            for tools in [true, false] { assert!(system(tools).contains(&json!(depth).to_string()), "{depth:?}"); }
+        }
     }
 
     #[test]

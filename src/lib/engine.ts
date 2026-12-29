@@ -21,6 +21,13 @@ export const opponentName = (opponent: string | null, engine: EngineStatus | nul
 export const noVerdicts = (engine: EngineStatus | null): string | null =>
   engine?.state === "ready" && engine.checkedAvailable === false && !engine.message ? "Moves are not judged yet: that needs the strong network" : null;
 
+/** Whether a check of a move can still come. Not when the strong network is missing or has failed. */
+export const canCheck = (engine: EngineStatus | null) => engine?.checkedAvailable !== false && engine?.state !== "failed" && engine?.state !== "missing";
+
+/** What a review says about the moves that only had a short look. */
+export const shortLooks = (n: number, able: boolean) =>
+  `${n} ${n === 1 ? "move" : "moves"} got a short look only, because the light way is in use. It can miss a mistake, also a large one.${able ? " Go to a move to have it checked in full." : ""}`;
+
 /** From this many visits on there is something to save. As LEAST_VISITS in crates/engine/src/host.rs. */
 const LEAST_VISITS = 10;
 

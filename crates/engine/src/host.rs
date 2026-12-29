@@ -65,6 +65,9 @@ impl EngineSettings {
         }
     }
 
+    /// The visits of a check.
+    pub fn visits(&self) -> u32 { self.checked_visits.clamp(2, 100_000) }
+
     fn threads(&self) -> usize {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         // One core stays free for the window.
@@ -310,7 +313,7 @@ impl Inner {
         about.map_err(Error::Failed)
     }
 
-    pub(crate) fn checked_visits(&self) -> u32 { self.settings.lock().unwrap().checked_visits.clamp(2, 100_000) }
+    pub(crate) fn checked_visits(&self) -> u32 { self.settings.lock().unwrap().visits() }
 
     pub(crate) fn pace(&self) -> Pace {
         let size = self.table.lock().unwrap().size;

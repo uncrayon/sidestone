@@ -523,7 +523,7 @@ impl App {
             let Some(sweep) = self.with(generation, |g| (able.quick && !helper).then(|| g.sweep()).flatten()) else { return };
             if let Some((line, nodes)) = sweep {
                 let took = self.engine.analyse_game(&line, Depth::Quick, Priority::Background, |turn, a| {
-                    if let Some(&node) = nodes.get(turn) { self.learned(generation, node, a, false, false) }
+                    if let Some(&node) = nodes.get(turn) { self.learned(generation, node, a, false, None) }
                 }).await;
                 match took {
                     // One position it can't read must not keep the others back: they are asked one by one.
@@ -555,7 +555,9 @@ impl App {
     /// Asks one question, and drops it as soon as nobody needs the answer.
     async fn look(self: &Arc<Self>, generation: u64, job: Job, in_front: bool, pulse: &mut watch::Receiver<u64>) {
         let priority = if in_front { Priority::Current } else { Priority::Background };
-        let answer = self.engine.analyse_with(&job.line, Ask { depth: job.depth, priority, visits: job.visits }, |_| {});
+        // The number itself and not "as set": the answer is kept as one with these visits.
+        let visits = (job.depth == Depth::Checked).then_some(job.asked);
+        let answer = self.engine.analyse_with(&job.line, Ask { depth: job.depth, priority, visits }, |_| {});
         tokio::pin!(answer);
         let answer = loop {
             tokio::select! {
@@ -567,7 +569,7 @@ impl App {
             }
         };
         match answer {
-            Ok(a) => self.learned(generation, job.node, a, in_front, job.visits.is_some()),
+            Ok(a) => self.learned(generation, job.node, a, in_front, Some(&job)),
             // Nothing to do with the engine's health: only this position is left out.
             Err(Error::Position(_) | Error::Other(_)) => {
                 self.with(generation, |g| g.refuse(job.node));
@@ -590,9 +592,13 @@ impl App {
         self.tell_soon();
     }
 
-    fn learned(self: &Arc<Self>, generation: u64, node: NodeId, analysis: Analysis, in_front: bool, second: bool) {
+    fn learned(self: &Arc<Self>, generation: u64, node: NodeId, analysis: Analysis, in_front: bool, job: Option<&Job>) {
         let nodes = self.with(generation, |g| {
-            if !(if second { g.learn_more(node, analysis) } else { g.learn(node, analysis) }) { return vec![] }
+            let known = match job {
+                Some(Job { visits: Some(asked), .. }) => g.learn_more(node, analysis, *asked),
+                _ => g.learn(node, analysis, job.map_or(0, |j| j.asked)),
+            };
+            if !known { return vec![] }
             let mut nodes = g.next_moves(node);
             nodes.push(node);
             nodes
@@ -782,10 +788,11 @@ impl App {
         let new = self.settings.set(new)?;
         if let Some(g) = &mut *self.game.lock().unwrap() {
             g.configure(&new, new.level != old.level);
-            if new.engine.strong_network != old.engine.strong_network { g.new_network() }
         }
         if new.engine != old.engine {
             self.engine.configure(new.engine.clone()).await;
+            // Only now: from here on no answer by the network of before can come any more.
+            if new.engine.strong_network != old.engine.strong_network && let Some(g) = &mut *self.game.lock().unwrap() { g.new_network() }
             self.revive();
         }
         let here = self.game.lock().unwrap().as_ref().map(|g| g.generation);

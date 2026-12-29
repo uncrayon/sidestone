@@ -12,7 +12,7 @@ use sidestone_core::ladder::{self, Ladder};
 use sidestone_core::motifs::motifs;
 use sidestone_core::sgf::NodeId;
 use sidestone_core::types::{Analysis, Color, Depth, MoveFacts, Play, PositionFacts, Source, SourceKind};
-use sidestone_engine::Priority;
+use sidestone_engine::{Ask, Priority};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -271,8 +271,12 @@ impl Host {
         let able = self.app.able();
         if !able.quick { return Err("The engine is not running.".into()) }
         let depth = if able.checked { Depth::Checked } else { Depth::Quick };
-        let ask = |line| self.app.engine.analyse(line, depth, Priority::Hint);
-        Ok((ask(before).await.map_err(|e| e.to_string())?, ask(after).await.map_err(|e| e.to_string())?))
+        // The settings may change between the two, and then they could not be compared.
+        let visits = able.checked.then(|| self.app.engine.checked_visits());
+        let ask = |line| self.app.engine.analyse_with(line, Ask { depth, priority: Priority::Hint, visits }, |_| {});
+        let (before, after) = (ask(before).await.map_err(|e| e.to_string())?, ask(after).await.map_err(|e| e.to_string())?);
+        if before.network != after.network { return Err("The network was changed just now. Try again.".into()) }
+        Ok((before, after))
     }
 }
 
