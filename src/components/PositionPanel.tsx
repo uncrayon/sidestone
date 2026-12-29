@@ -113,7 +113,7 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
       <section className="go-section">
         <h2 className="go-group-label">Position</h2>
         <Score view={view} />
-        {without && <><p className="go-caption go-dim phase-text">{without}.</p><button type="button" className="go-btn go-btn-small" onClick={() => go({ name: "settings", section: "engine" })}>Get it</button></>}
+        {without && <><p className="go-caption go-dim phase-text">{without}.</p><button type="button" className="go-btn go-btn-small" onClick={() => go({ name: "settings", section: "engine" })}>Get the network</button></>}
       </section>
       {f && (
         <section className="go-section spaced">

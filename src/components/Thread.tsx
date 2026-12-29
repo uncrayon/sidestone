@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
 import { isLive } from "../lib/board";
+import { noVerdicts } from "../lib/engine";
 import { ask, useStore } from "../lib/store";
 import type { CoachMode, GameView, ThreadEntry } from "../lib/types";
 import { Icon } from "./Icon";
@@ -45,6 +46,7 @@ const WAITING: Record<CoachMode, [play: string, record: string]> = {
 
 export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
   const hint = useStore((s) => s.hint);
+  const without = useStore((s) => noVerdicts(s.engine));
   const streamed = useStore((s) => s.deltas);
   const trying = useStore((s) => s.trying?.number);
   const ref = useRef<HTMLDivElement>(null);
@@ -120,7 +122,7 @@ export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
         </>
       )}
       {entries.slice(hintAfter).map((e, i) => row(e, i + hintAfter))}
-      {entries.length === 0 && !hint && <p className="go-dim empty-thread">{WAITING[mode][isLive(view) ? 0 : 1]}</p>}
+      {entries.length === 0 && !hint && <p className="go-dim empty-thread">{without && mode !== "quiet" ? "The coach can't judge a move without the strong network. Hints and the score come from a quick look." : WAITING[mode][isLive(view) ? 0 : 1]}</p>}
     </div>
   );
 }
