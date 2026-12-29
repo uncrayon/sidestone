@@ -135,6 +135,16 @@ Download the file for your computer from [Releases](https://github.com/uncrayon/
 - **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`. From the next release on there are also packages
   for ARM (`arm64` or `aarch64`), for systems as new as Ubuntu 22.04.
 
+**A slow or empty window on Linux.** From the next release on, Sidestone looks for a graphics card it may use
+(`/dev/dri/renderD*`). Without one it sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, a switch of WebKit, which draws the window.
+That way takes much less memory and processor time there. With a card it changes nothing. You can choose yourself, and the
+app then keeps your choice:
+
+```sh
+WEBKIT_DISABLE_DMABUF_RENDERER=1 sidestone   # the plain way, also with a card: try it when the window stays empty
+WEBKIT_DISABLE_DMABUF_RENDERER=0 sidestone   # WebKit's usual way, also without a card
+```
+
 ## Run it from source
 
 You need:

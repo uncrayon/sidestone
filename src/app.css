@@ -6,7 +6,10 @@ button { cursor: default; }
 h2, dl, dd, p { margin: 0; }
 .app { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--window-bg); }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.go-spin { animation: spin 1s linear infinite; }
+/* Two steps a second. Each picture of a smooth turn draws the window anew: without a graphics card that
+   took two processor cores, just while the engine needs them. The shape inside the icon turns, not
+   the icon, because WebKit would give a turning icon a layer of its own. */
+.go-spin > path { transform-origin: center; animation: spin 4s steps(8) infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .go-icon.filled { fill: currentColor; }
 .go-btn .go-icon { flex: none; }
@@ -66,7 +69,8 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .go-group-label { margin: 0; }
 .go-section.spaced { padding-top: var(--space-l); }
 .score-line { display: flex; align-items: baseline; gap: var(--space-s); }
-.go-balance { margin: var(--space-s) 0; }
+/* Shut off from the rest, so that a moving bar does not lay out the whole window for each picture. */
+.go-balance { contain: strict; margin: var(--space-s) 0; }
 .go-balance span { transition: width 240ms ease-out; }
 .points { display: flex; justify-content: space-between; }
 .points span { display: flex; align-items: center; gap: 6px; }
@@ -184,7 +188,7 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
-  .go-spin { animation-duration: 3s; }
+  .go-spin > path { animation: none; }
 }
 
 .nowrap { white-space: nowrap; }
