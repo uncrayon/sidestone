@@ -28,6 +28,13 @@ impl Thresholds {
         Self { mistake, blunder: blunder.max(mistake), ..Self::default() }
     }
 
+    /// From this loss on a first look proves nothing, and both sides of the move are looked at again.
+    /// At 4 visits large losses are often seen too small: with a limit of 6, asking from 4 points on
+    /// missed one mistake more than asking from 3 (21 mistakes in 176 moves, judged by another network).
+    pub fn doubt(&self) -> f64 {
+        (self.mistake / 2.0).min(3.0)
+    }
+
     fn verdict(&self, loss: f64) -> Verdict {
         match loss {
             l if l >= self.blunder => Verdict::Blunder,
@@ -48,14 +55,15 @@ pub fn noise(a: &Analysis) -> f64 {
     NOISE * a.score_stdev / (a.visits.max(1) as f64).sqrt()
 }
 
-/// Both analyses, when a verdict may rest on them: Checked, and by the same network.
+/// Both analyses, when a verdict may rest on them: by the strong network, the same one, and equally deep.
 pub fn comparable<'a>(before: Option<&'a Analysis>, after: Option<&'a Analysis>) -> Option<(&'a Analysis, &'a Analysis)> {
     let (b, a) = (before?, after?);
-    let sound = |x: &Analysis| x.depth == Depth::Checked && x.score.is_finite();
-    (sound(b) && sound(a) && b.network == a.network).then_some((b, a))
+    let sound = |x: &Analysis| x.depth != Depth::Quick && x.score.is_finite();
+    (sound(b) && sound(a) && b.depth == a.depth && b.network == a.network).then_some((b, a))
 }
 
 /// What a played move did. `before` is the position it was played in, `point` GTP text or "pass".
+/// Two first looks that see a loss worth a doubt say nothing: no verdict and no points.
 pub fn move_facts(
     before: &Position,
     color: Color,
@@ -66,10 +74,11 @@ pub fn move_facts(
 ) -> MoveFacts {
     let at = parse_move(point, before.size()).flatten();
     let captured = at.and_then(|p| before.clone().play_record(color, Some(p)).ok()).map_or(0, |c| c.len() as u32);
-    let best = before_analysis.filter(|a| a.depth == Depth::Checked).and_then(|a| a.candidates.first()).cloned();
+    let best = before_analysis.filter(|a| a.depth != Depth::Quick).and_then(|a| a.candidates.first()).cloned();
     let played_best = best.as_ref().is_some_and(|b| b.point.eq_ignore_ascii_case(point));
-    let pair = comparable(before_analysis, after_analysis);
-    let loss = pair.map(|(b, a)| ((b.score - a.score) * color.sign()).max(0.0));
+    let lost = |b: &Analysis, a: &Analysis| ((b.score - a.score) * color.sign()).max(0.0);
+    let pair = comparable(before_analysis, after_analysis).filter(|(b, a)| b.depth == Depth::Checked || lost(b, a) < thresholds.doubt());
+    let loss = pair.map(|(b, a)| lost(b, a));
     let verdict = pair.zip(loss).map(|((b, a), loss)| match thresholds.verdict(loss) {
         _ if played_best => Verdict::Best,
         _ if loss <= noise(b).max(noise(a)) => Verdict::Good,

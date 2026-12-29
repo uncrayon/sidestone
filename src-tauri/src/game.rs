@@ -51,6 +51,8 @@ pub struct MoveItem {
     pub loss: Option<f64>,
     pub score_after: Option<f64>,
     pub key: bool,
+    /// It may be a mistake. A longer look will tell, and until then nothing is said about it.
+    pub checking: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +136,10 @@ pub struct Notebook {
     pub entries: Vec<Entry>,
     /// The longer looks at positions beside a possible mistake.
     pub second_looks: Vec<(NodeId, Value)>,
+    /// The short looks of the light way.
+    pub first_looks: Vec<(NodeId, Value)>,
+    /// Moves that first looks could not settle, and a check has still to.
+    pub doubts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +156,8 @@ struct Node {
     /// A move or the record itself has said whose turn it is.
     told: bool,
     quick: Option<Arc<Analysis>>,
+    /// By the strong network with very few visits, when moves are checked the light way.
+    first: Option<Arc<Analysis>>,
     checked: Option<Arc<Analysis>>,
     /// The visits `checked` was asked with.
     visits: u32,
@@ -211,6 +219,10 @@ pub struct Game {
     pub tasks: Tasks,
     /// What the analysis of the board is working on, so that the background leaves it alone.
     pub busy: Option<NodeId>,
+    /// First looks that are on their way: several go side by side.
+    pub looking: HashSet<NodeId>,
+    /// Moves away from the board are checked the light way.
+    light: bool,
     terms: Terms,
     thresholds: Thresholds,
     /// The strong network that answered last. Only its answers are compared.
@@ -257,7 +269,7 @@ impl Game {
     fn new(generation: u64, id: String, tree: Tree, player: Option<Player>, settings: &Settings) -> Game {
         let mut game = Game {
             generation, id, player, tree, nodes: HashMap::new(), current: 0, main_end: 0, main: HashSet::new(), ended: false, thinking: None,
-            problem: None, entries: vec![], shown: HashSet::new(), chat: None, tasks: Tasks::default(), busy: None, terms: Terms::new(&settings.level),
+            problem: None, entries: vec![], shown: HashSet::new(), chat: None, tasks: Tasks::default(), busy: None, looking: HashSet::new(), light: false, terms: Terms::new(&settings.level),
             thresholds: settings.thresholds(), network: None, visits: settings.engine.checked_visits, counting: false, next_id: 0, library_id: None, removed: false, on_disk: vec![], tree_version: 1, saved_tree: 0,
             notes_version: 0, saved_notes: 0,
         };
@@ -299,14 +311,17 @@ impl Game {
         let area = usize::from(game.tree.size()).pow(2);
         for (n, a) in analyses {
             let Some(node) = game.nodes.get_mut(&n).filter(|_| a.ownership.len() == area) else { continue };
-            let slot = match a.depth { Depth::Quick => &mut node.quick, Depth::Checked => &mut node.checked };
+            let slot = match a.depth { Depth::Quick => &mut node.quick, Depth::First => &mut node.first, Depth::Checked => &mut node.checked };
             node.visits = if alike(a.visits, game.visits) { game.visits } else { a.visits };
             *slot = Some(Arc::new(a));
         }
-        for (n, a) in notebook.second_looks {
+        for (n, a) in notebook.second_looks.into_iter().chain(notebook.first_looks) {
             let Ok(a) = serde_json::from_value::<Analysis>(a) else { continue };
-            if let Some(node) = game.nodes.get_mut(&n).filter(|_| a.ownership.len() == area && a.depth == Depth::Checked) {
-                node.deep = Some(Arc::new(a));
+            let Some(node) = game.nodes.get_mut(&n).filter(|_| a.ownership.len() == area) else { continue };
+            match a.depth {
+                Depth::Quick => {}
+                Depth::First => node.first = Some(Arc::new(a)),
+                Depth::Checked => node.deep = Some(Arc::new(a)),
             }
         }
         for &n in &line {
@@ -406,10 +421,17 @@ impl Game {
         {
             return Some(Sides { before: b, after: Some(a), second: true });
         }
-        let b = before.checked.as_ref()?;
-        let after = after.checked.as_ref().filter(|a| a.network == b.network && alike(before.visits, after.visits));
         // One that can't be asked about again stays as it is.
         let last = before.unreadable || self.nodes[&id].unreadable;
+        if self.light
+            && !(self.is_checked(self.before(id)?) && self.is_checked(id))
+            && let (Some(b), Some(a)) = (before.first.as_ref().filter(ours), after.first.as_ref().filter(ours))
+            && a.network == b.network
+        {
+            return Some(Sides { before: b, after: Some(a), second: last });
+        }
+        let b = before.checked.as_ref()?;
+        let after = after.checked.as_ref().filter(|a| a.network == b.network && alike(before.visits, after.visits));
         Some(Sides { before: b, after, second: last })
     }
 
@@ -457,7 +479,7 @@ impl Game {
                 }
             };
             let node = Node {
-                position, legal, told, quick: None, checked: None, visits: 0, deep: None, doubt: false, unreadable: false, signals: None, facts: None, visited: false,
+                position, legal, told, quick: None, first: None, checked: None, visits: 0, deep: None, doubt: false, unreadable: false, signals: None, facts: None, visited: false,
             };
             self.nodes.insert(n, node);
         }
@@ -475,7 +497,7 @@ impl Game {
             at = self.tree.parent(at)?;
         }
         let node = self.nodes.get(&at)?;
-        node.deep.as_ref().or(node.checked.as_ref()).or(node.quick.as_ref())
+        node.deep.as_ref().or(node.checked.as_ref()).or(node.first.as_ref()).or(node.quick.as_ref())
     }
 
     fn is_checked(&self, id: NodeId) -> bool {
@@ -483,14 +505,35 @@ impl Game {
         node.checked.as_ref().is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network)) && alike(node.visits, self.visits)
     }
 
-    /// The position a doubtful move still needs a second look at: the one before it or its own.
-    fn second_look(&self, id: NodeId) -> Option<NodeId> {
+    fn has_first(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).and_then(|n| n.first.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network))
+    }
+
+    /// Whether two looks of the same depth stand beside this move.
+    fn is_covered(&self, id: NodeId) -> bool {
+        self.before(id).is_none_or(|b| self.is_checked(b) && self.is_checked(id) || self.has_first(b) && self.has_first(id))
+    }
+
+    /// The light way: every position gets a first look or a check, and the two sides of a move the
+    /// same one. A first look beside a check costs next to nothing, as the engine remembers it.
+    fn lacks_first(&self, id: NodeId) -> bool {
+        self.lacks(id, Depth::Checked) && !self.has_first(id)
+            || !self.has_first(id) && self.nodes.get(&id).is_some_and(|n| !n.unreadable && n.position.passes() < 2) && self.next_moves(id).into_iter().chain([id]).any(|m| self.has_move(m) && self.can_be_judged(m) && !self.is_covered(m))
+    }
+
+    /// The position a doubtful move still needs a longer look at, the one before it or its own, and
+    /// the visits for it. After first looks that is a check with the normal ones.
+    fn next_look(&self, id: NodeId) -> Option<(NodeId, Option<u32>)> {
         self.nodes.get(&id).filter(|n| n.doubt)?;
-        let has = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network));
         let sides = [self.before(id)?, id];
+        if self.light {
+            return sides.into_iter().find(|&n| self.lacks(n, Depth::Checked)).map(|n| (n, None));
+        }
+        let has = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network));
         // Two long looks by two networks are not a pair either.
         let network = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).map(|a| &a.network);
-        sides.iter().find(|n| !has(n)).or_else(|| (network(&sides[0]) != network(&id)).then_some(&sides[0])).copied()
+        let node = sides.iter().find(|n| !has(n)).or_else(|| (network(&sides[0]) != network(&id)).then_some(&sides[0])).copied()?;
+        Some((node, Some(self.visits.saturating_mul(SECOND_LOOK))))
     }
 
     // --- Moving about and playing --------------------------------------------------------------
@@ -636,7 +679,11 @@ impl Game {
         // After two passes KataGo sees a clean-up phase, not the game.
         !node.unreadable
             && node.position.passes() < 2
-            && match depth { Depth::Quick => node.quick.is_none() && node.checked.is_none(), Depth::Checked => !self.is_checked(id) }
+            && match depth {
+                Depth::Quick => node.quick.is_none() && node.first.is_none() && node.checked.is_none(),
+                Depth::First => self.light && self.lacks_first(id),
+                Depth::Checked => !self.is_checked(id),
+            }
     }
 
     /// The next question about the board in front of the person, the most urgent first: the graph,
@@ -645,20 +692,20 @@ impl Game {
         let here = self.current;
         self.ensure(here);
         let mut wanted: Vec<(NodeId, Option<u32>)> = vec![];
-        let visits = Some(self.visits.saturating_mul(SECOND_LOOK));
         let first = |n: NodeId| (n, None);
         if self.live() {
             let own = self.last_own();
             wanted.extend(own.and_then(|n| self.before(n)).map(first));
             wanted.extend(own.map(first));
-            wanted.extend(own.and_then(|n| self.second_look(n)).map(|n| (n, visits)));
+            wanted.extend(own.and_then(|n| self.next_look(n)));
             wanted.extend([here, self.main_end].map(first));
         } else {
             wanted.push(first(here));
             wanted.extend(self.before(here).map(first));
-            wanted.extend(self.second_look(here).map(|n| (n, visits)));
-            // The replay goes there next, and waits less when the answer is on its way.
-            wanted.extend(self.next_moves(here).first().copied().map(first));
+            wanted.extend(self.next_look(here));
+            // The replay goes there next, and waits less when the answer is on its way. The light way
+            // saves this one when a first look already found the move to be fine.
+            wanted.extend(self.next_moves(here).first().copied().filter(|n| !self.light || self.nodes.get(n).is_none_or(|n| n.facts.is_none())).map(first));
         }
         let quick = able.quick.then(|| [here, self.main_end].into_iter().find(|&n| (n == here || self.live()) && self.lacks(n, Depth::Quick))).flatten();
         if let Some(n) = quick {
@@ -690,29 +737,40 @@ impl Game {
     }
 
     /// The next position of the game to look at while nothing else is asked: from the board on,
-    /// then the part before it.
-    pub fn next_behind(&mut self, able: Able) -> Option<Job> {
+    /// then the part before it. A helper only takes first looks, which go side by side.
+    pub fn next_behind(&mut self, able: Able, helper: bool) -> Option<Job> {
+        if helper && !(self.light && able.checked) { return None }
         let nodes = self.line(self.main_end);
         for &n in &nodes {
             self.ensure(n);
         }
         let at = nodes.iter().position(|&n| n == self.current).unwrap_or(0);
-        for (depth, can) in [(Depth::Quick, able.quick), (Depth::Checked, able.checked)] {
-            let mut order = nodes[at..].iter().chain(nodes[..at].iter().rev());
-            if can && let Some(&n) = order.find(|&&n| Some(n) != self.busy && self.lacks(n, depth)) {
-                return self.job(n, depth, None);
-            }
+        let order: Vec<NodeId> = nodes[at..].iter().chain(nodes[..at].iter().rev()).copied().collect();
+        let find = |g: &Game, depth| order.iter().copied().find(|&n| Some(n) != g.busy && !g.looking.contains(&n) && g.lacks(n, depth));
+        if able.quick && let Some(n) = find(self, Depth::Quick) {
+            return if helper { None } else { self.job(n, Depth::Quick, None) };
         }
-        let order = nodes[at..].iter().chain(nodes[..at].iter().rev());
-        let node = order.filter(|_| able.checked).find_map(|&n| self.second_look(n)).filter(|&n| Some(n) != self.busy)?;
-        self.job(node, Depth::Checked, Some(self.visits.saturating_mul(SECOND_LOOK)))
+        if !able.checked { return None }
+        if self.light {
+            if let Some(n) = find(self, Depth::First) {
+                let job = self.job(n, Depth::First, None)?;
+                self.looking.insert(n);
+                return Some(job);
+            }
+            // Doubts wait until every first look is back: a check wants the whole computer.
+            if helper || !self.looking.is_empty() { return None }
+        } else if let Some(n) = find(self, Depth::Checked) {
+            return self.job(n, Depth::Checked, None);
+        }
+        let (node, visits) = order.iter().find_map(|&n| self.next_look(n)).filter(|(n, _)| Some(*n) != self.busy)?;
+        self.job(node, Depth::Checked, visits)
     }
 
     /// Whether an answer to this question is still of use to somebody.
     pub fn still_wanted(&mut self, job: &Job, in_front: bool, able: Able) -> bool {
         let lacking = match job.visits {
             None => self.lacks(job.node, job.depth),
-            Some(_) => self.next_moves(job.node).into_iter().chain([job.node]).any(|n| self.second_look(n) == Some(job.node)),
+            Some(_) => self.next_moves(job.node).into_iter().chain([job.node]).any(|n| self.next_look(n).is_some_and(|(at, visits)| at == job.node && visits.is_some())),
         };
         if !self.attached(job.node) || !lacking {
             return false;
@@ -750,6 +808,7 @@ impl Game {
         let node = self.nodes.get_mut(&id).expect("it was just worked out");
         match analysis.depth {
             Depth::Quick => node.quick = Some(Arc::new(analysis)),
+            Depth::First => node.first = Some(Arc::new(analysis)),
             Depth::Checked => (node.checked, node.visits) = (Some(Arc::new(analysis)), self.visits),
         }
         node.signals = None;
@@ -774,7 +833,7 @@ impl Game {
 
     /// Keeps which strong network answers now, whether it was a first or a second look.
     fn answered_by(&mut self, analysis: &Analysis) {
-        if analysis.depth == Depth::Checked && self.network.as_ref() != Some(&analysis.network) {
+        if analysis.depth != Depth::Quick && self.network.as_ref() != Some(&analysis.network) {
             self.network = Some(analysis.network.clone());
         }
     }
@@ -814,6 +873,9 @@ impl Game {
         node.doubt = doubt;
         if facts.verdict.is_some() {
             node.facts = Some(Arc::new(facts));
+        } else if doubt {
+            // What a shorter look said does not hold any more.
+            node.facts = None;
         }
     }
 
@@ -828,7 +890,14 @@ impl Game {
             facts
         };
         let found = facts(sides.as_ref().and_then(|s| s.after).map(|a| &**a));
-        let close = found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < (self.thresholds.mistake * CLOSE).max(self.thresholds.blunder));
+        if sides.as_ref().is_some_and(|s| s.after.is_some_and(|a| a.depth == Depth::First)) {
+            // First looks give no verdict when the loss is worth a doubt, however large it is.
+            let doubt = found.verdict.is_none() && sides.is_some_and(|s| !s.second);
+            return Some((found, doubt));
+        }
+        // Not the light way: a longer look at both sides costs as much as eight checks, and it changed
+        // two of 411 moves, one of them a mistake that was none.
+        let close = !self.light && found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < (self.thresholds.mistake * CLOSE).max(self.thresholds.blunder));
         if close && sides.as_ref().is_some_and(|s| !s.second) { Some((facts(None), true)) } else { Some((found, false)) }
     }
 
@@ -849,13 +918,29 @@ impl Game {
         self.visits = settings.engine.checked_visits;
         if self.thresholds != settings.thresholds() {
             self.thresholds = settings.thresholds();
-            let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
-            for &id in &ids {
-                self.nodes.get_mut(&id).expect("listed above").facts = None;
-            }
-            for id in ids {
-                self.judge(id);
-            }
+            self.judge_all();
+        }
+    }
+
+    /// Takes the way moves are checked. A verdict from first looks goes when the thorough way
+    /// begins, and one from checks stays in either way. True when the way has changed.
+    pub fn check_lightly(&mut self, light: bool) -> bool {
+        let changed = self.light != light;
+        if changed {
+            self.light = light;
+            self.judge_all();
+        }
+        changed
+    }
+
+    fn judge_all(&mut self) {
+        let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+        for &id in &ids {
+            let node = self.nodes.get_mut(&id).expect("listed above");
+            (node.facts, node.doubt) = (None, false);
+        }
+        for id in ids {
+            self.judge(id);
         }
     }
 
@@ -941,9 +1026,14 @@ impl Game {
         match (&settled, old) {
             (None, _) if able.checked && !self.nodes[&id].unreadable => return None,
             (None, Some(_)) => return None,
-            // A note made without the engine gives way to one with a verdict.
-            (Some(_), Some(i)) if !matches!(&self.entries[i].body, ThreadEntry::Note { note, .. } if note.verdict.is_none()) => return None,
+            // A note made without the engine gives way to one with a verdict, and so does one whose
+            // verdict a longer look or another limit has changed.
+            (Some(f), Some(i)) if !matches!(&self.entries[i].body, ThreadEntry::Note { note, .. } if note.verdict != f.verdict) => return None,
             _ => {}
+        }
+        // The check of this move is on its way.
+        if able.checked && self.by_first_looks(id) && (id == self.current || self.live() && self.last_own() == Some(id)) {
+            return None;
         }
         let you = self.you();
         if !self.live() {
@@ -954,6 +1044,10 @@ impl Game {
         }
         let facts = settled.map(|f| (*f).clone()).or_else(|| self.facts_of(id))?;
         if !wants_note(settings.coach, &facts, you) {
+            if let Some(i) = old.filter(|&i| matches!(&self.entries[i].body, ThreadEntry::Note { note, .. } if note.verdict.is_some())) {
+                self.entries.remove(i);
+                self.notes_version += 1;
+            }
             return None;
         }
         let mut terms = std::mem::take(&mut self.terms);
@@ -968,6 +1062,10 @@ impl Game {
         let said = note.clone();
         let entry = self.say(id, true, |id, move_number| ThreadEntry::Note { id, move_number, note: said, can_take_back: false });
         Some((entry, note, facts))
+    }
+
+    fn by_first_looks(&self, id: NodeId) -> bool {
+        self.sides(id).is_some_and(|s| s.after.is_some_and(|a| a.depth == Depth::First))
     }
 
     fn scene(&self, id: NodeId) -> Option<Scene<'_>> {
@@ -1095,6 +1193,7 @@ impl Game {
             loss: node.facts.as_ref().and_then(|f| f.loss),
             score_after: self.best(id).map(|a| a.score),
             key: node.facts.as_ref().map_or(taken >= KEY_CAPTURE, |f| is_key_move(f)),
+            checking: node.doubt && node.facts.is_none(),
         })
     }
 
@@ -1125,8 +1224,9 @@ impl Game {
         let ids = if tree.is_some() { self.tree.saved_ids() } else { self.on_disk.clone() };
         let saved = |n: NodeId| ids.get(n).copied().flatten();
         let entries = self.entries.iter().filter_map(|e| Some(Entry { node: saved(e.node)?, ..e.clone() })).collect();
-        let second_looks = self.nodes.iter().filter_map(|(&n, node)| Some((saved(n)?, compact(node.deep.as_ref()?)))).collect();
-        let notebook = Notebook { player: self.player.clone(), ended: self.ended, main_end: saved(self.main_end), entries, second_looks };
+        let looks = |which: fn(&Node) -> &Option<Arc<Analysis>>| self.nodes.iter().filter_map(|(&n, node)| Some((saved(n)?, compact(which(node).as_ref()?)))).collect();
+        let (second_looks, first_looks) = (looks(|n| &n.deep), looks(|n| &n.first));
+        let notebook = Notebook { player: self.player.clone(), ended: self.ended, main_end: saved(self.main_end), entries, second_looks, first_looks, doubts: self.nodes.values().filter(|n| self.light && n.doubt && n.facts.is_none()).count() as u32 };
         let analyses = self.nodes.iter().filter_map(|(&n, node)| Some((saved(n)?, node.checked.as_ref().or(node.quick.as_ref())?.clone()))).collect();
         Some(SavePlan { library_id: self.library_id.clone(), tree, notebook, analyses, ids, tree_version: self.tree_version, notes_version: self.notes_version })
     }
@@ -1447,9 +1547,9 @@ mod tests {
     fn a_checked_game_is_checked_again_by_a_new_network_and_keeps_its_verdicts_until_then() {
         let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg])");
         for (n, score) in g.line(g.tip()).into_iter().zip([0.0, -20.0, -20.0]) { g.learn(n, says(9, Depth::Checked, score, "E5")); }
-        assert!(g.next_behind(ABLE).is_none());
+        assert!(g.next_behind(ABLE, false).is_none());
         g.new_network();
-        assert!(g.next_behind(ABLE).is_some());
+        assert!(g.next_behind(ABLE, false).is_some());
         assert_eq!(g.view(&Settings::default(), 1).line[0].verdict, Some(Verdict::Blunder));
     }
 
@@ -1475,7 +1575,7 @@ mod tests {
         for n in g.line(g.tip()) {
             while g.lacks(n, Depth::Checked) { g.learn(n, says(9, Depth::Checked, 0.0, "E5")); }
         }
-        assert!(g.next_behind(ABLE).is_none());
+        assert!(g.next_behind(ABLE, false).is_none());
         let review = g.review();
         assert_eq!((review.analysed, review.total), (3, 3), "{}", review.headline);
     }
@@ -1497,6 +1597,121 @@ mod tests {
         g.announce_phase();
         assert_eq!((first, title(&g)), (Some(FIGHT), Some(FIGHT)), "once is enough");
         assert_eq!(g.entries.len(), 2);
+    }
+
+    /// Answers every question of the background, `score` for the first looks and `checks` for the longer ones.
+    fn work_through(g: &mut Game, score: &dyn Fn(NodeId) -> f64, checks: &dyn Fn(NodeId) -> f64) -> (Vec<NodeId>, Vec<NodeId>) {
+        let (mut short, mut long) = (vec![], vec![]);
+        while let Some(job) = g.next_behind(ABLE, false) {
+            assert!(short.len() + long.len() < 99, "asks for ever: {job:?}");
+            assert_eq!(job.visits, None, "nothing but first looks and normal checks");
+            match job.depth {
+                Depth::Quick => { g.learn(job.node, says(9, Depth::Quick, 0.0, "E5")); }
+                Depth::First => {
+                    assert!(long.is_empty(), "first looks come first");
+                    g.looking.remove(&job.node);
+                    g.learn(job.node, Analysis { visits: 4, ..says(9, Depth::First, score(job.node), "E5") });
+                    short.push(job.node);
+                }
+                Depth::Checked => {
+                    g.learn(job.node, says(9, Depth::Checked, checks(job.node), "E5"));
+                    long.push(job.node);
+                }
+            }
+        }
+        (short, long)
+    }
+
+    #[test]
+    fn the_light_way_looks_again_before_it_says_mistake() {
+        let settings = Settings::default();
+        // The first looks see 3.5, 4 and 20 points; the checks 0, 20 and 7. Then one of 2.5 points.
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg];B[cc];W[];B[dd])");
+        assert!(g.check_lightly(true));
+        let line = g.line(g.tip());
+        let at = |scores: [f64; 6]| { let line = line.clone(); move |n: NodeId| scores[line.iter().position(|&l| l == n).unwrap()] };
+        let (first, checks) = (at([0.0, -3.5, 0.5, -19.5, -19.5, -22.0]), at([0.0, 0.0, 20.0, 13.0, 0.0, 0.0]));
+
+        // Several helpers at once each get a position of their own, and none a check.
+        while g.lacks(line[5], Depth::Quick) { let n = g.next_behind(ABLE, false).unwrap().node; g.learn(n, says(9, Depth::Quick, 0.0, "E5")); }
+        let taken: Vec<_> = std::iter::from_fn(|| g.next_behind(ABLE, true)).map(|j| (j.node, j.depth)).collect();
+        assert_eq!(taken, line.iter().map(|&n| (n, Depth::First)).collect::<Vec<_>>());
+        assert!(g.next_behind(ABLE, false).is_none(), "checks wait for the last first look");
+        for &(n, _) in &taken[..5] { g.learn(n, Analysis { visits: 4, ..says(9, Depth::First, first(n), "E5") }); }
+        g.looking.clear();
+        let v = g.view(&settings, 1);
+        assert!(v.line.iter().all(|m| m.verdict < Some(Verdict::Mistake)), "never from the first look alone");
+        assert_eq!(v.line.iter().map(|m| m.checking).collect::<Vec<_>>(), [true, true, true, false, false]);
+        assert!(v.line[2].loss.is_none() && g.review().analysed == 1);
+        assert_eq!(serde_json::to_value(g.save_plan(true).unwrap().notebook).unwrap()["doubts"], 3);
+
+        let (short, long) = work_through(&mut g, &first, &checks);
+        assert_eq!((short, long), (vec![line[5]], line[..4].to_vec()));
+        let v = g.view(&settings, 2);
+        assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), Some(Verdict::Mistake), Some(Verdict::Good), Some(Verdict::Slack)]);
+        assert!(v.line.iter().all(|m| !m.checking));
+        let r = g.review();
+        assert_eq!((r.analysed, r.total, r.moves.len()), (5, 5, 2));
+
+        // A saved game keeps all of it, and the way it is checked is asked for again.
+        g.library_id = Some("g1".into());
+        let plan = g.save_plan(true).unwrap();
+        let notebook = serde_json::from_value(serde_json::to_value(&plan.notebook).unwrap()).unwrap();
+        let analyses = plan.analyses.iter().map(|(n, a)| (*n, (**a).clone())).collect();
+        let mut back = Game::restore(2, "g1".into(), plan.tree.unwrap(), notebook, analyses, &settings).unwrap();
+        back.check_lightly(true);
+        assert_eq!(serde_json::to_value(back.view(&settings, 2).line).unwrap(), serde_json::to_value(&v.line).unwrap());
+        assert!(back.next_behind(ABLE, false).is_none());
+
+        // The thorough way: what rests on first looks goes, what rests on checks stays.
+        assert!(g.check_lightly(false) && !g.check_lightly(false));
+        let v = g.view(&settings, 3);
+        assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), None, None, None], "a mistake near the limit waits for its second look");
+        assert_eq!(g.next_behind(ABLE, false).map(|j| (j.depth, j.visits)), Some((Depth::Checked, None)));
+    }
+
+    #[test]
+    fn a_first_look_and_a_check_are_never_compared() {
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg];B[cc])");
+        g.check_lightly(true);
+        let line = g.line(g.tip());
+        // The board got its check, the position after it a first look that is 20 points away.
+        g.learn(line[1], says(9, Depth::Checked, 0.0, "E5"));
+        g.learn(line[2], Analysis { visits: 4, ..says(9, Depth::First, 20.0, "E5") });
+        assert!(g.view(&Settings::default(), 1).line.iter().all(|m| m.verdict.is_none() && !m.checking));
+        // So the board gets a first look as well.
+        let (short, long) = work_through(&mut g, &|n| if n == line[0] { 0.0 } else { 20.0 }, &|_| 0.0);
+        assert!(short.contains(&line[1]) && short.len() == 3 && long.is_empty(), "{short:?} {long:?}");
+        assert!(g.view(&Settings::default(), 1).line.iter().all(|m| m.verdict == Some(Verdict::Good) || m.verdict == Some(Verdict::Best)));
+        // Other visits: the old check does not count any more, and nothing is judged from it.
+        let mut settings = Settings::default();
+        settings.engine.checked_visits = 200;
+        g.configure(&settings, false);
+        assert!(!g.is_checked(line[1]));
+    }
+
+    #[test]
+    fn the_board_gets_its_check_at_once_in_the_light_way_too() {
+        let mut g = record("(;SZ[9]KM[6.5];B[aa];W[gg];B[cc])");
+        g.check_lightly(true);
+        let line = g.line(g.tip());
+        for &n in &line { g.learn(n, Analysis { visits: 4, ..says(9, Depth::First, if n == line[0] { 0.0 } else { -4.0 }, "E5") }); }
+        g.go(line[1]).unwrap();
+        let settings = Settings { coach: sidestone_core::coach::CoachMode::Guided, ..Settings::default() };
+        assert!(g.comment(line[1], &settings, ABLE).is_none());
+        for n in [line[1], line[0]] {
+            let job = g.next_in_front(ABLE).unwrap();
+            assert_eq!((job.node, job.depth, job.visits), (n, Depth::Checked, None));
+            assert!(g.still_wanted(&job, true, ABLE));
+            g.learn(n, says(9, Depth::Checked, if n == line[1] { -8.0 } else { 0.0 }, "E5"));
+        }
+        assert_eq!(g.comment(line[1], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Mistake));
+        assert!(g.next_in_front(ABLE).is_none(), "the next move is fine, so it is not checked in advance");
+        // What the coach said gives way when a longer look says something else.
+        g.learn_more(line[0], Analysis { visits: 160, ..says(9, Depth::Checked, 0.0, "E5") });
+        g.learn_more(line[1], Analysis { visits: 160, ..says(9, Depth::Checked, -20.0, "E5") });
+        assert_eq!(g.comment(line[1], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Blunder));
+        assert_eq!(g.entries.len(), 1);
     }
 
     #[test]

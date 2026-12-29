@@ -56,7 +56,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            game_current, game_new, game_open, game_play, game_undo, game_resign, game_goto, game_step, game_main_line, game_hint,
+            game_current, game_new, game_prepare, game_open, game_play, game_undo, game_resign, game_goto, game_step, game_main_line, game_hint,
             game_show_better, game_save, game_review, game_sgf, game_export, chat_ask, chat_stop, library_list, library_import,
             library_delete, packs_list, pack_download, pack_remove, ogs_players, ogs_games, ogs_import, settings_get, settings_set,
             engine_status, engine_install, asset_remove, download_cancel, engine_restart, ai_providers, ai_set_key, ai_clear_key,

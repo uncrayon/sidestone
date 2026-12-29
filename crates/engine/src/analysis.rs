@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sidestone_core::types::{Analysis, Candidate, Color, Depth, Line, Play, Rules};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
+use std::time::Instant;
+use tokio::sync::{Semaphore, watch};
 
 pub const QUICK_VISITS: u32 = 16;
+/// For a first look by the strong network. It decides which moves are looked at again.
+pub const FIRST_VISITS: u32 = 4;
 /// About 4 KB each with its ownership map.
 const CACHE_SIZE: usize = 4000;
 /// How often one question may meet a dying engine before it gives up.
@@ -25,7 +28,7 @@ pub enum Priority { Background, Hint, Current }
 pub struct Ask {
     pub depth: Depth,
     pub priority: Priority,
-    /// None: 16 for Quick, the setting for Checked.
+    /// None: 16 for Quick, 4 for First, the setting for Checked.
     pub visits: Option<u32>,
 }
 
@@ -60,17 +63,43 @@ pub fn move_loss(before: &Analysis, after: &Analysis, played: &Play) -> f64 {
 
 type Key = [u8; 32];
 
-/// The answers so far, and the one background search that others may interrupt.
+/// The answers so far, and the background searches that others may interrupt.
 pub(crate) struct Desk {
     cache: Mutex<Cache>,
     background: Semaphore,
-    interruptible: Mutex<Option<Interruptible>>,
+    interruptible: Mutex<Vec<Interruptible>>,
+    traffic: watch::Sender<Traffic>,
+    pub visits: AtomicU64,
+    pub searches: AtomicU64,
+}
+
+/// The searches that go on for each engine, without the strong one's background work, and how many
+/// have begun. A check is timed only when it had the computer to itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Traffic { open: [usize; 3], begun: u64 }
+
+impl Traffic { fn all(&self) -> usize { self.open.iter().sum() } }
+
+/// Counts a search for as long as it lives.
+struct Passing<'a>(&'a Desk, Slot);
+
+impl<'a> Passing<'a> {
+    fn new(desk: &'a Desk, slot: Slot) -> Self {
+        desk.traffic.send_modify(|t| { t.open[slot as usize] += 1; t.begun += 1; });
+        Passing(desk, slot)
+    }
+}
+
+impl Drop for Passing<'_> {
+    fn drop(&mut self) { self.0.traffic.send_modify(|t| t.open[self.1 as usize] -= 1); }
 }
 
 struct Interruptible { process: Arc<Process>, id: String, stopped: Arc<AtomicBool> }
 
 impl Default for Desk {
-    fn default() -> Self { Desk { cache: Mutex::default(), background: Semaphore::new(1), interruptible: Mutex::default() } }
+    fn default() -> Self {
+        Desk { cache: Mutex::default(), background: Semaphore::new(1), interruptible: Mutex::default(), traffic: watch::channel(Traffic::default()).0, visits: AtomicU64::new(0), searches: AtomicU64::new(0) }
+    }
 }
 
 #[derive(Default)]
@@ -167,7 +196,7 @@ impl Engine {
     }
 
     fn plan(&self, ask: Ask) -> Result<(String, u32, Slot)> {
-        let (role, visits) = match ask.depth { Depth::Quick => (Role::Quick, QUICK_VISITS), Depth::Checked => (Role::Strong, self.checked_visits()) };
+        let (role, visits) = match ask.depth { Depth::Quick => (Role::Quick, QUICK_VISITS), Depth::First => (Role::Strong, FIRST_VISITS), Depth::Checked => (Role::Strong, self.checked_visits()) };
         let file = self.0.network(role)?;
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let name = [".bin.gz", ".txt.gz", ".gz"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name).to_string();
@@ -181,25 +210,45 @@ impl Inner {
     /// Runs one search to its end, on a new engine if this one dies.
     pub async fn search(self: &Arc<Self>, slot: Slot, mut query: Value, priority: Priority, partial: impl Fn(&Reply) + Send + Sync) -> Result<Reply> {
         query["priority"] = json!(priority as i32);
+        // Even where nobody watches it grow: an engine that says nothing for long counts as stuck.
+        if query["reportDuringSearchEvery"].is_null() { query["reportDuringSearchEvery"] = json!(2.0); }
+        let wanted = query["maxVisits"].as_u64().unwrap_or(0);
+        let size = query["boardXSize"].as_u64().unwrap_or(0) as u8;
         let background = slot == Slot::Strong && priority == Priority::Background;
-        // One at a time, so that at most one search is in the way of the position on the board.
-        let _turn = if background { Some(self.desk.background.acquire().await.map_err(|_| Error::Cancelled)?) } else { None };
+        // One at a time, so that at most one search is in the way of the position on the board. First
+        // looks are so short that the game may ask for several.
+        let _turn = if background && wanted > FIRST_VISITS.into() { Some(self.desk.background.acquire().await.map_err(|_| Error::Cancelled)?) } else { None };
+        let _passing = (!background).then(|| Passing::new(&self.desk, slot));
         let mut deaths = 0;
+        let mut again = false;
         loop {
-            let process = self.process(slot).await?;
+            // Side by side, a background search would take its share from the board all the time.
+            if background && self.pace().light { self.desk.free().await; }
+            let process = self.process(slot, size).await?;
+            // Only a whole check at the normal visits, on an engine that runs, with nothing beside it.
+            let normal = slot == Slot::Strong && !again && process.is_ready() && wanted == u64::from(self.checked_visits());
+            let clock = normal.then(|| (Instant::now(), *self.desk.traffic.borrow())).filter(|(_, t)| t.all() == usize::from(!background));
+            again = true;
             let stopped = Arc::new(AtomicBool::new(false));
             let mut ticket = match process.ask(query.clone(), 1) {
                 Ok(t) => t,
-                Err(Died) => { count_death(&mut deaths)?; continue }
+                Err(Died) => { count_death(&process, &mut deaths)?; continue }
             };
             let _open = background.then(|| Open::new(&self.desk, process.clone(), &ticket, stopped.clone()));
             if slot == Slot::Strong && !background { self.desk.interrupt(); }
             match finish(&mut ticket, &partial).await {
                 // Cut short to let another question through: the engine remembers most of the work.
-                Ok(r) if stopped.load(Ordering::SeqCst) && (r.no_results || visits(&r) < query["maxVisits"].as_u64().unwrap_or(0)) => continue,
-                Ok(r) => return Ok(r),
+                Ok(r) if stopped.load(Ordering::SeqCst) && (r.no_results || visits(&r) < wanted) => continue,
+                Ok(r) => {
+                    if slot == Slot::Strong {
+                        self.desk.visits.fetch_add(visits(&r), Ordering::Relaxed);
+                        self.desk.searches.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if let Some((from, traffic)) = clock && self.desk.traffic.borrow().begun == traffic.begun { self.timed(size, from.elapsed()); }
+                    return Ok(r);
+                }
                 Err(NextError::Rejected(why)) => return Err(Error::Position(why)),
-                Err(NextError::Died) => count_death(&mut deaths)?,
+                Err(NextError::Died) => count_death(&process, &mut deaths)?,
             }
         }
     }
@@ -207,12 +256,13 @@ impl Inner {
     /// Many positions of one game in one query.
     async fn together(self: &Arc<Self>, slot: Slot, line: &Line, visits: u32, ask: Ask, mut turns: Vec<usize>, each: impl Fn(usize, &Reply) + Send + Sync) -> Result<()> {
         let mut deaths = 0;
+        let _passing = Passing::new(&self.desk, slot);
         while !turns.is_empty() {
             let mut q = query(&cut(line, turns.iter().copied().max().unwrap_or(0)), visits, ask)?;
             q["analyzeTurns"] = json!(turns);
             q["priority"] = json!(ask.priority as i32);
-            let process = self.process(slot).await?;
-            let Ok(mut ticket) = process.ask(q, turns.len()) else { count_death(&mut deaths)?; continue };
+            let process = self.process(slot, line.size).await?;
+            let Ok(mut ticket) = process.ask(q, turns.len()) else { count_death(&process, &mut deaths)?; continue };
             loop {
                 match ticket.next().await {
                     None => return Ok(()),
@@ -221,7 +271,7 @@ impl Inner {
                         each(r.turn_number, &r);
                     }
                     Some(Err(NextError::Rejected(why))) => return Err(Error::Position(why)),
-                    Some(Err(NextError::Died)) => { count_death(&mut deaths)?; break }
+                    Some(Err(NextError::Died)) => { count_death(&process, &mut deaths)?; break }
                 }
             }
         }
@@ -229,7 +279,9 @@ impl Inner {
     }
 }
 
-fn count_death(deaths: &mut usize) -> Result<()> {
+fn count_death(process: &Process, deaths: &mut usize) -> Result<()> {
+    // Stopped on purpose while the question was on its way: the next one takes it.
+    if process.is_retired() { return Ok(()); }
     *deaths += 1;
     if *deaths < TRIES { Ok(()) } else { Err(Error::Failed("The engine stopped while it was thinking. Restart it in the settings.".into())) }
 }
@@ -248,22 +300,27 @@ async fn finish(ticket: &mut Ticket, partial: &(impl Fn(&Reply) + Send + Sync)) 
 }
 
 /// Marks the background search as open to interruption for as long as it runs.
-struct Open<'a>(&'a Desk);
+struct Open<'a>(&'a Desk, String);
 
 impl<'a> Open<'a> {
     fn new(desk: &'a Desk, process: Arc<Process>, ticket: &Ticket, stopped: Arc<AtomicBool>) -> Self {
-        *desk.interruptible.lock().unwrap() = Some(Interruptible { process, id: ticket.id.clone(), stopped });
-        Open(desk)
+        desk.interruptible.lock().unwrap().push(Interruptible { process, id: ticket.id.clone(), stopped });
+        Open(desk, ticket.id.clone())
     }
 }
 
 impl Drop for Open<'_> {
-    fn drop(&mut self) { self.0.interruptible.lock().unwrap().take(); }
+    fn drop(&mut self) { self.0.interruptible.lock().unwrap().retain(|i| i.id != self.1); }
 }
 
 impl Desk {
+    /// Waits until nobody asks the strong network about the board.
+    async fn free(&self) {
+        let _ = self.traffic.subscribe().wait_for(|t| t.open[Slot::Strong as usize] == 0).await;
+    }
+
     fn interrupt(&self) {
-        if let Some(open) = &*self.interruptible.lock().unwrap() {
+        for open in &*self.interruptible.lock().unwrap() {
             open.stopped.store(true, Ordering::SeqCst);
             open.process.hurry(&open.id);
         }

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -14,6 +14,8 @@ use tokio::sync::{Notify, mpsc, watch};
 
 /// Lines of the engine's log kept in memory, to explain a failure. Nothing is written to disk.
 const LOG_LINES: usize = 60;
+/// The largest board KataGo reads.
+pub(crate) const LARGEST: u8 = 19;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stage { Starting, Tuning(String), Ready, Dead { ready: bool, why: String } }
@@ -54,11 +56,13 @@ pub(crate) struct Launch {
     /// A folder of ours for the configuration and the tuning results.
     pub home: PathBuf,
     pub tune: Tune,
+    /// The largest board it can be asked about. Set, it is a good deal faster on small ones.
+    pub board: Option<u8>,
 }
 
 /// How work is spread. `searches` positions at a time, `threads` search threads on each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Tune { pub searches: usize, pub threads: usize, pub batch: usize, pub cpu: Option<usize> }
+pub(crate) struct Tune { pub searches: usize, pub threads: usize, pub batch: usize, pub cache: u32, pub cpu: Option<usize> }
 
 impl Launch {
     fn settings(&self) -> Vec<(&'static str, String)> {
@@ -70,11 +74,12 @@ impl Launch {
             ("numAnalysisThreads", t.searches.to_string()),
             ("numSearchThreadsPerAnalysisThread", t.threads.to_string()),
             ("nnMaxBatchSize", t.batch.to_string()),
-            ("nnCacheSizePowerOfTwo", "17".into()),
+            ("nnCacheSizePowerOfTwo", t.cache.to_string()),
             ("nnMutexPoolSizePowerOfTwo", "13".into()),
             ("maxVisits", "40".into()),
         ];
         if let Some(n) = t.cpu { all.push(("numEigenThreadsPerModel", n.to_string())); }
+        if let Some(n) = self.board { all.extend([("maxBoardXSizeForNNBuffer", n.to_string()), ("maxBoardYSizeForNNBuffer", n.to_string())]); }
         all
     }
 
@@ -125,7 +130,17 @@ pub(crate) struct Process {
     next: AtomicU64,
     pub stage: watch::Receiver<Stage>,
     halt: Arc<Notify>,
+    /// The largest board it takes. One that is larger ends its search thread without an answer, and
+    /// then it stays silent for ever, so such a question must never reach it.
+    pub board: u8,
+    /// Stopped on purpose: no crash, and what was still asked is asked again.
+    retired: AtomicBool,
+    heard: Arc<Heard>,
 }
+
+/// Whether an answer is due, and how many have come.
+#[derive(Default)]
+struct Heard { due: AtomicBool, answers: AtomicU64 }
 
 impl Process {
     pub fn start(launch: &Launch) -> Result<Self> {
@@ -135,12 +150,14 @@ impl Process {
         let (to_engine, from_us) = mpsc::unbounded_channel();
         let (stage_tx, stage) = watch::channel(Stage::Starting);
         let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
-        tokio::spawn(run(child_io(&mut child), child, from_us, waiting.clone(), stage_tx, halt.clone()));
-        Ok(Process { to_engine, waiting, halt, next: AtomicU64::new(1), stage })
+        let heard = Arc::new(Heard::default());
+        tokio::spawn(run(child_io(&mut child), child, from_us, waiting.clone(), stage_tx, halt.clone(), heard.clone()));
+        Ok(Process { to_engine, waiting, halt, next: AtomicU64::new(1), stage, board: launch.board.unwrap_or(LARGEST), retired: AtomicBool::new(false), heard })
     }
 
     /// Sends a query for `answers` positions. `id` is filled in here.
     pub fn ask(self: &Arc<Self>, mut query: Value, answers: usize) -> Result<Ticket, Died> {
+        if query["boardXSize"].as_u64() > Some(self.board.into()) { return Err(Died); }
         let id = format!("q{}", self.next.fetch_add(1, Ordering::Relaxed));
         query["id"] = json!(id);
         let (tx, replies) = mpsc::unbounded_channel();
@@ -148,6 +165,7 @@ impl Process {
             Some(w) => w.insert(id.clone(), tx),
             None => return Err(Died),
         };
+        self.heard.due.store(true, Ordering::SeqCst);
         let ticket = Ticket { process: self.clone(), id, replies, left: answers };
         self.to_engine.send(query.to_string()).map_err(|_| Died)?;
         Ok(ticket)
@@ -164,7 +182,29 @@ impl Process {
         let _ = self.stage.clone().wait_for(|s| matches!(s, Stage::Dead { .. })).await;
     }
 
+    /// Stops it because it is not needed as it is. Nobody has to hear of that.
+    pub async fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+        self.stop().await;
+    }
+
+    pub fn is_retired(&self) -> bool { self.retired.load(Ordering::SeqCst) }
+
+    /// Ends one that does not answer any more. This counts as a crash.
+    pub fn give_up(&self) { self.halt.notify_one(); }
+
     pub fn is_dead(&self) -> bool { self.waiting.lock().unwrap().is_none() }
+
+    pub fn is_ready(&self) -> bool { *self.stage.borrow() == Stage::Ready }
+
+    /// Whether somebody waits for an answer now.
+    pub fn is_open(&self) -> bool { self.waiting.lock().unwrap().as_ref().is_some_and(|w| !w.is_empty()) }
+
+    /// Whether an answer has to come, also to a question that was dropped, and two counts that
+    /// stand still when nothing is asked and nothing is answered.
+    pub fn signs(&self) -> (bool, u64, u64) {
+        (self.heard.due.load(Ordering::SeqCst), self.next.load(Ordering::Relaxed), self.heard.answers.load(Ordering::SeqCst))
+    }
 }
 
 /// The engine went away before it answered.
@@ -205,8 +245,11 @@ pub(crate) enum NextError { Died, Rejected(String) }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        if let Some(w) = self.process.waiting.lock().unwrap().as_mut() { w.remove(&self.id); }
-        if self.left > 0 { self.process.hurry(&self.id); }
+        let mut waiting = self.process.waiting.lock().unwrap();
+        let none = waiting.as_mut().is_none_or(|w| { w.remove(&self.id); w.is_empty() });
+        // Answers that came and were not read any more.
+        while let Ok(r) = self.replies.try_recv() { if r.warning.is_none() && !r.is_during_search { self.left = self.left.saturating_sub(1); } }
+        if self.left > 0 { self.process.hurry(&self.id); } else if none { self.process.heard.due.store(false, Ordering::SeqCst); }
     }
 }
 
@@ -216,10 +259,11 @@ fn child_io(child: &mut Child) -> Io {
     (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"))
 }
 
-async fn run((mut stdin, stdout, stderr): Io, mut child: Child, mut from_us: mpsc::UnboundedReceiver<String>, waiting: Waiting, stage: watch::Sender<Stage>, halt: Arc<Notify>) {
+async fn run((mut stdin, stdout, stderr): Io, mut child: Child, mut from_us: mpsc::UnboundedReceiver<String>, waiting: Waiting, stage: watch::Sender<Stage>, halt: Arc<Notify>, heard: Arc<Heard>) {
     let log = Arc::new(Mutex::new(VecDeque::new()));
     let stage = Arc::new(stage);
-    let reading_log = tokio::spawn(read_log(stderr, log.clone(), stage.clone()));
+    let broken = Arc::new(Notify::new());
+    let reading_log = tokio::spawn(read_log(stderr, log.clone(), stage.clone(), broken.clone()));
     let mut lines = BufReader::new(stdout).lines();
     let writer = tokio::spawn(async move {
         while let Some(mut line) = from_us.recv().await {
@@ -234,14 +278,19 @@ async fn run((mut stdin, stdout, stderr): Io, mut child: Child, mut from_us: mps
     let answering = async {
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(reply) = serde_json::from_str::<Reply>(&line) else { continue };
-            if let Some(w) = waiting.lock().unwrap().as_ref()
-                && let Some(tx) = w.get(&reply.id) { let _ = tx.send(reply); }
+            let open = waiting.lock().unwrap();
+            if reply.id.starts_with('q') {
+                heard.answers.fetch_add(1, Ordering::SeqCst);
+                if open.as_ref().is_none_or(HashMap::is_empty) { heard.due.store(false, Ordering::SeqCst); }
+            }
+            if let Some(tx) = open.as_ref().and_then(|w| w.get(&reply.id)) { let _ = tx.send(reply); }
         }
     };
     let abandoned = tokio::select! {
         () = answering => false,
         _ = &mut writer => true,
         () = halt.notified() => true,
+        () = broken.notified() => false,
     };
     let _ = child.kill().await;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), reading_log).await;
@@ -252,7 +301,7 @@ async fn run((mut stdin, stdout, stderr): Io, mut child: Child, mut from_us: mps
     waiting.lock().unwrap().take();
 }
 
-async fn read_log(from: impl AsyncRead + Unpin, log: Arc<Mutex<VecDeque<String>>>, stage: Arc<watch::Sender<Stage>>) {
+async fn read_log(from: impl AsyncRead + Unpin, log: Arc<Mutex<VecDeque<String>>>, stage: Arc<watch::Sender<Stage>>, broken: Arc<Notify>) {
     let mut lines = BufReader::new(from).split(b'\n');
     while let Ok(Some(line)) = lines.next_segment().await {
         let line = String::from_utf8_lossy(&line).trim_end().to_string();
@@ -260,9 +309,14 @@ async fn read_log(from: impl AsyncRead + Unpin, log: Arc<Mutex<VecDeque<String>>
             Some(new) if new != *s => { *s = new; true }
             _ => false,
         });
-        let mut log = log.lock().unwrap();
-        if log.len() == LOG_LINES { log.pop_front(); }
-        log.push_back(line);
+        // A search thread has ended. The program goes on and answers nothing more.
+        let ended = line.contains("Async bot thread failed");
+        {
+            let mut log = log.lock().unwrap();
+            if log.len() == LOG_LINES { log.pop_front(); }
+            log.push_back(line);
+        }
+        if ended { broken.notify_one(); }
     }
 }
 

@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api } from "../lib/backend";
 import { rankText } from "../lib/board";
 import { maxName, opponentSays } from "../lib/engine";
 import { newGame, useStore } from "../lib/store";
@@ -37,6 +38,11 @@ export function NewGame({ settings, onClose }: { settings: Settings; onClose: ()
   const change = (patch: Partial<typeof o>) => setO((old) => ({ ...old, ...patch }));
   const komi = komiFor(o.rules, o.handicap);
   const max = o.size === 9 ? 5 : 9;
+  // The human-like network takes seconds to load, so it starts now. If it can't, the game says so.
+  const ranked = o.opponentRank !== "max" && engine?.humanAvailable !== false;
+  useEffect(() => {
+    if (ranked) api.gamePrepare(o.size).catch(() => {});
+  }, [ranked, o.size]);
   const start = async () => {
     setBusy(true);
     await newGame({ ...o, komi });

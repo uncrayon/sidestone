@@ -35,7 +35,7 @@ const MoveRow = memo(function MoveRow({ move, current, first }: { move: MoveItem
       <span className="go-caption go-dim go-num">{move.number}</span>
       <i className={`go-stone go-stone-${move.color === "black" ? "b" : "w"}`} title={colorName(move.color)} />
       <b className="go-spacer">{move.point === "pass" ? "Pass" : move.point}</b>
-      {look ? <span className={`go-verdict go-verdict-${move.verdict}`}><Icon name={look.icon} />{look.word}</span> : move.key && <span className="go-source go-source-record"><Icon name="star" />Key move</span>}
+      {look ? <span className={`go-verdict go-verdict-${move.verdict}`}><Icon name={look.icon} />{look.word}</span> : move.checking ? <span className="go-caption go-dim move-checking" title="This may be a mistake. A longer look will tell."><Icon name="spinner" />Checking</span> : move.key && <span className="go-source go-source-record"><Icon name="star" />Key move</span>}
     </button>
   );
 });
@@ -87,7 +87,7 @@ function Score({ view }: { view: GameView }) {
   const chance = f.winrate == null || counted ? null : Math.round((score >= 0 ? f.winrate : 1 - f.winrate) * 100);
   const leader = score >= 0 ? "Black" : "White";
   const says = `${lead(score)}. ${chance === null ? "" : `${leader} wins about ${chance}% of games from here between strong players.`}`;
-  const [note, why] = counted ? ["final score", ""] : f.depth === "quick" ? ["quick estimate", "From the small network. The strong one has not looked at this position yet."] : f.phase === "endgame" ? ["if both play well from here", ""] : ["with good play", ""];
+  const [note, why] = counted ? ["final score", ""] : f.depth === "quick" ? ["quick estimate", "From the small network. The strong one has not looked at this position yet."] : f.depth === "first" ? ["first look", "From a short look of the strong network. A longer one follows where it matters."] : f.phase === "endgame" ? ["if both play well from here", ""] : ["with good play", ""];
   return (
     <>
       <div className="score-line"><span className="go-figure">{lead(score)}</span><span className="go-caption go-dim" title={why}>{note}</span></div>

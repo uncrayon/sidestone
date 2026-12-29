@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use sidestone_core::coach::{CoachMode, HintStep};
 use sidestone_core::types::{Color, Depth, Rules, Verdict};
-use sidestone_engine::Included;
+use sidestone_engine::{Included, Judging};
 use sidestone_lib::session::{App, Emit, NewGame};
 use sidestone_lib::{AnswerStatus, GameView, ThreadEntry};
 use std::path::PathBuf;
@@ -349,6 +349,78 @@ async fn two_passes_end_the_game_and_it_is_counted() {
     assert!(v.thread.iter().any(|e| matches!(e, ThreadEntry::Note { note, .. } if note.title == "The game is over")));
     assert!(app.undo().is_err());
     app.close().await;
+}
+
+/// A record as the background goes through it: the verdicts and losses, the seconds and the strong network's visits.
+async fn check_all(b: &Bench, id: &str, judging: Judging) -> (Vec<(Option<Verdict>, f64)>, f64, u64, u64) {
+    let mut settings = b.app.settings.get();
+    settings.engine.judging = judging;
+    b.app.change_settings(settings).await.unwrap();
+    let light = judging == Judging::Light;
+    b.app.open_game(id.into()).await.unwrap();
+    // The first start of the engine is not part of the work.
+    wait(&b.app, 60, "the first check", |v| (v.analysis.as_ref()?.depth == Depth::Checked).then_some(())).await;
+    let (from, before) = (Instant::now(), b.app.engine.work());
+    loop {
+        let review = b.app.review().await.unwrap();
+        let view = b.app.current().unwrap();
+        assert_eq!(b.app.engine.pace().light, light);
+        assert!(light || view.line.iter().all(|m| m.score_after.is_none() || m.verdict.is_none() || !m.checking));
+        if review.total > 0 && review.analysed == review.total { break }
+        assert!(from.elapsed() < Duration::from_secs(3600), "{} of {}", review.analysed, review.total);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let seconds = from.elapsed().as_secs_f64();
+    let work = b.app.engine.work();
+    let view = b.app.current().unwrap();
+    assert!(view.line.iter().all(|m| !m.checking));
+    (view.line.iter().map(|m| (m.verdict, m.loss.unwrap_or(0.0))).collect(), seconds, work.0 - before.0, work.1 - before.1)
+}
+
+/// The thorough and the light way on the same records, each time with an empty memory. Prints how
+/// long both take and where they differ.
+async fn compare_ways(name: &str, sgf: &str) -> Option<(usize, usize, f64)> {
+    let mut got = vec![];
+    for judging in [Judging::Thorough, Judging::Light] {
+        let b = bench(name).await?;
+        let library = b.app.library().await.unwrap();
+        let file = b.dir.join("record.sgf");
+        std::fs::write(&file, sgf).unwrap();
+        let id = sidestone_library::import::import(&library, &[file]).unwrap().ids.remove(0);
+        got.push(check_all(&b, &id, judging).await);
+        b.app.close().await;
+        // The next one must have the computer to itself.
+        b.app.engine.restart().await;
+    }
+    let bad = |v: &(Option<Verdict>, f64)| v.0 >= Some(Verdict::Mistake);
+    for (way, (moves, seconds, visits, searches)) in ["thorough", "light"].iter().zip(&got) {
+        let of = |x| moves.iter().filter(|m| m.0 == Some(x)).count();
+        println!("{name}, {way}: {} moves, {} mistakes, {} blunders, {seconds:.0} s, {visits} visits in {searches} searches", moves.len(), of(Verdict::Mistake), of(Verdict::Blunder));
+    }
+    let (a, b) = (&got[0].0, &got[1].0);
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        if (bad(x) || bad(y)) && x.0 != y.0 { println!("{name}, move {}: thorough {:?} {:.1}, light {:?} {:.1}", i + 1, x.0, x.1, y.0, y.1) }
+    }
+    let same = a.iter().zip(b).filter(|(x, y)| bad(x) && bad(y)).count();
+    Some((a.iter().chain(b).filter(|x| bad(x)).count() - same, same, got[0].2 as f64 / got[1].2 as f64))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_light_way_finds_the_same_large_mistakes_with_less_work() {
+    // Moves on the first line in the opening of a small board: Black's 5th and White's 10th.
+    let sgf = "(;GM[1]SZ[9]KM[6.5];B[ee];W[gc];B[gd];W[fc];B[aa];W[hd];B[he];W[hc];B[cc];W[ia];B[cg];W[gg];B[fg];W[gf];B[ge];W[fh])";
+    let Some((_, same, less)) = compare_ways("light", sgf).await else { return };
+    assert!(same >= 2 && less > 1.5, "{same} {less}");
+}
+
+/// For whole games of your own: SIDESTONE_RECORDS names SGF files, separated as in PATH.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_light_way_on_whole_records() {
+    let Some(files) = std::env::var_os("SIDESTONE_RECORDS") else { return println!("skipped, set SIDESTONE_RECORDS to SGF files to run it") };
+    for file in std::env::split_paths(&files) {
+        let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+        compare_ways(&name, &std::fs::read_to_string(&file).unwrap()).await;
+    }
 }
 
 /// The first start of an app with KataGo inside: no settings, no downloads, no internet.

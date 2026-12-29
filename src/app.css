@@ -99,6 +99,7 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .stage-line .go-icon, .stage-line .go-btn { flex: none; }
 .stage-line.problem { color: var(--verdict-blunder); }
 .graph-place { position: relative; }
+.move-checking { display: flex; align-items: center; gap: 6px; }
 .checking { position: absolute; bottom: 4px; left: 4px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--osd-bg); color: var(--osd-fg); }
 .board { flex: none; width: var(--side); height: var(--side); border-radius: var(--radius-board); outline: none; }
 .board:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

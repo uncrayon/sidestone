@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { api, errorText, pickFile } from "../../lib/backend";
 import { refreshEngine, saveSettings, set, toast, useStore } from "../../lib/store";
-import { noVerdicts } from "../../lib/engine";
+import { judgingSays, noVerdicts } from "../../lib/engine";
 import type { EngineAsset, EngineStatus, Settings } from "../../lib/types";
 import { Icon } from "../Icon";
 import { installAsset, useDownloads } from "./downloads";
 import { bytesText, plural } from "./format";
 import { visitSteps, visitText } from "./levels";
-import { Confirm, DownloadRow, Group, Row, SliderRow, Status } from "./parts";
+import { Confirm, DownloadRow, Group, Row, Segments, SliderRow, Status } from "./parts";
 
 type EngineSettings = Settings["engine"];
 const saveEngine = (now: Settings, patch: Partial<EngineSettings>) => void saveSettings({ engine: { ...now.engine, ...patch } });
@@ -100,6 +100,12 @@ export function EnginePage({ settings: s, engine }: { settings: Settings; engine
           title="Thinking for each move" text={`${s.engine.checkedVisits} visits: positions the strong network looks at. More is slower and more reliable`}
           value={steps.indexOf(s.engine.checkedVisits)} min={0} max={steps.length - 1} show={(i) => visitText(steps[i])} onChange={(i) => saveEngine(s, { checkedVisits: steps[i] })}
         />
+        <Row title="How moves are checked" text={judgingSays(s.engine.judging, s.engine.checkedVisits, engine)}>
+          <Segments
+            label="How moves are checked" value={s.engine.judging} onChange={(judging) => saveEngine(s, { judging })}
+            options={[{ value: "automatic", name: "Automatic" }, { value: "thorough", name: "Thorough" }, { value: "light", name: "Light" }]}
+          />
+        </Row>
         <SliderRow title="Processor threads" text={`This computer has ${navigator.hardwareConcurrency || "an unknown number of"}. Leave some for other programs`} value={s.engine.threads} min={1} max={cores} show={(n) => plural(n, "thread")} onChange={(threads) => saveEngine(s, { threads })} />
       </Group>
       <Group label="Parts" end={<span className="go-caption go-dim">{installed.length ? `${bytesText(sum(installed))} on this computer` : ""}</span>}>

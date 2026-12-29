@@ -27,7 +27,7 @@ let settings: Settings = {
   theme: "system", coach: "mistakes", mistakePoints: 6, blunderPoints: 12, offerTakeBack: true,
   layers: { territory: true, opportunities: true, danger: true, bestMoves: false, mistakes: true, moveNumbers: false, coordinates: true },
   layersWhilePlaying: "hint", phaseNotices: true, pauseWhileTyping: true, replaySeconds: 3, stopAtKeyMoves: true, level: "12k",
-  engine: { path: null, config: null, quickNetwork: null, strongNetwork: null, humanNetwork: null, checkedVisits: 40, threads: 4 },
+  engine: { path: null, config: null, quickNetwork: null, strongNetwork: null, humanNetwork: null, checkedVisits: 40, judging: "automatic", threads: 4 },
   ai: { provider: "claude", model: null, explainNotes: true },
 };
 // As in crates/engine/src/assets.rs, for Linux without a graphics card.
@@ -45,6 +45,7 @@ const engine: EngineStatus = {
   ],
 };
 engine.humanAvailable = false;
+engine.judging = { light: true, seconds: 4.1 };
 // ?included: as on a Mac, with KataGo and the quick network inside the app.
 if (params.has("included")) {
   engine.assets = engine.assets.filter((a) => a.id !== "engine-opencl" && a.id !== "engine-cpu");
@@ -353,6 +354,7 @@ async function download(id: string, total: number, done: () => void) {
 
 const commands: Record<string, (a: never) => unknown> = {
   game_current: () => game && view(game),
+  game_prepare: () => null,
   game_new: ({ options: o }: { options: NewGame }) => {
     const you = o.you === "random" ? (Math.random() < 0.5 ? "black" : "white") : o.you;
     const rank = o.opponentRank;
@@ -471,7 +473,11 @@ const commands: Record<string, (a: never) => unknown> = {
     return id;
   },
   settings_get: () => settings,
-  settings_set: ({ settings: s }: { settings: Settings }) => (settings = structuredClone(s)),
+  settings_set: ({ settings: s }: { settings: Settings }) => {
+    engine.judging = { light: s.engine.judging !== "thorough" && s.engine.checkedVisits >= 10, seconds: 4.1 };
+    emit("engine://status", engine);
+    return (settings = structuredClone(s));
+  },
   engine_status: () => engine,
   engine_install: ({ id }: { id: string }) => {
     const a = engine.assets.find((x) => x.id === id)!;

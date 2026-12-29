@@ -331,6 +331,122 @@ async fn installs_from_the_internet() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The largest danger of a small buffer: a question about a larger board gets no answer, and neither
+/// does any question after it. So every engine is started again before that can happen.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_made_for_a_small_board_is_replaced_before_a_larger_one_is_asked_about() {
+    let Some(b) = bench("size", &[Role::Quick, Role::Strong, Role::Human]).await else { return };
+    let rank: Level = "5k".parse().unwrap();
+    let mut status = b.engine.watch();
+    let ask = |size: u8, komi: f64, depth| { let (e, l) = (b.engine.clone(), Line { komi, ..empty(size) }); async move { e.analyse(&l, depth, Priority::Current).await.unwrap() } };
+    let mut komi = 0.5;
+    // Told or not told which game is open, and also while other questions are still on their way.
+    for (open, size) in [(9, 9), (9, 13), (9, 19), (9, 9), (13, 13), (19, 19), (9, 9), (9, 19)] {
+        b.engine.open_board(open, true);
+        let t = Instant::now();
+        let mut areas = vec![];
+        for depth in [Depth::Quick, Depth::First, Depth::Checked] {
+            komi += 1.0;
+            let (x, y) = within(60, async { tokio::join!(ask(size, komi, depth), ask(9, komi, depth)) }).await;
+            areas.push((x.ownership.len(), y.ownership.len()));
+        }
+        assert!(areas.iter().all(|a| *a == (usize::from(size).pow(2), 81)));
+        assert!(matches!(within(60, b.engine.choose(&empty(size), &rank)).await.unwrap().action, Action::Play(_)));
+        println!("open {open}, asked about {size}: {:.1?} for all three engines", t.elapsed());
+        assert!(status.borrow_and_update().message.is_none());
+    }
+    // Two games of different size asked about in turn do not start the engine again each time.
+    b.engine.open_board(9, false);
+    within(60, ask(19, 60.5, Depth::Quick)).await;
+    let t = Instant::now();
+    for i in 0..10 { within(60, ask(if i % 2 == 0 { 9 } else { 19 }, 70.5 + f64::from(i), Depth::Quick)).await; }
+    println!("ten questions about two boards in turn: {:.1?}", t.elapsed());
+    #[cfg(target_os = "linux")]
+    assert!(engines_of(b.dir.to_str().unwrap()).len() <= 3, "the old ones are gone");
+}
+
+/// First looks side by side, and the board still comes first.
+#[tokio::test(flavor = "multi_thread")]
+async fn first_looks_go_side_by_side_and_make_room_for_the_board() {
+    let Some(b) = bench("light", &[Role::Quick, Role::Strong]).await else { return };
+    let line = game();
+    b.engine.configure(EngineSettings { judging: Judging::Light, path: std::env::var_os("SIDESTONE_KATAGO").map(Into::into), ..own_networks() }).await;
+    assert!(b.engine.pace().light);
+    let look = |n: usize| { let (e, l) = (b.engine.clone(), first(&line, n)); async move { e.analyse(&l, Depth::First, Priority::Background).await.unwrap() } };
+    let warm = within(60, look(5)).await;
+    assert!(warm.depth == Depth::First && (4..8).contains(&warm.visits), "{}", warm.visits);
+    let t = Instant::now();
+    for n in 100..108 { within(60, look(n)).await; }
+    let one = t.elapsed();
+    let t = Instant::now();
+    let all: Vec<_> = (110..118).map(|n| tokio::spawn(look(n))).collect();
+    for a in all { within(60, a).await.unwrap(); }
+    println!("8 first looks: {one:.1?} one by one, {:.1?} side by side", t.elapsed());
+
+    let all: Vec<_> = (120..160).map(|n| tokio::spawn(look(n))).collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let t = Instant::now();
+    let a = within(60, b.engine.analyse(&first(&line, 50), Depth::Checked, Priority::Current)).await.unwrap();
+    println!("a check of the board among them: {:.1?}, {} visits", t.elapsed(), a.visits);
+    assert!(a.visits >= 40 && all.iter().any(|a| !a.is_finished()), "it did not wait for them");
+    for a in all { assert!(within(60, a).await.unwrap().visits >= 4); }
+}
+
+/// The rules at the end of a game, with few visits and with many: an opponent that never passes or
+/// passes too early is worse than a slow one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rank_gives_up_a_lost_game_and_not_an_even_one() {
+    let Some(b) = bench("rank", &[Role::Quick, Role::Human]).await else { return };
+    let rank: Level = "5k".parse().unwrap();
+    // Black took the whole of a small board; White's stones there are dead.
+    let mut lost = empty(9);
+    let own = ["E5", "C3", "G7", "C7", "G3", "E3", "E7", "C5", "G5", "D4", "F6", "D6", "F4", "E4", "E6", "D5", "F5", "C4"];
+    let other = ["A9", "J1", "A1", "J9", "B9", "H1", "B1", "H9", "A8", "J2", "A2", "J8", "C9", "G1", "C1", "G9", "A7"];
+    for (i, p) in own.iter().enumerate() {
+        lost.moves.push(Play { color: Color::Black, point: (*p).into() });
+        if let Some(q) = other.get(i) { lost.moves.push(Play { color: Color::White, point: (*q).into() }); }
+    }
+    lost.to_play = Color::White;
+    assert_eq!(within(60, b.engine.choose(&lost, &rank)).await.unwrap().action, Action::Resign);
+    // An even game in its middle: no pass and no surrender, however often it is asked.
+    let middle = first(&game(), 160);
+    for _ in 0..5 { assert!(matches!(within(60, b.engine.choose(&middle, &rank)).await.unwrap().action, Action::Play(_))); }
+}
+
+/// The human-like network takes half a gigabyte, so it goes when no game needs it, without a word.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_opponent_is_ready_early_and_leaves_after_the_game() {
+    let Some(b) = bench("leaves", &[Role::Quick, Role::Human]).await else { return };
+    let home = b.dir.to_str().unwrap().to_string();
+    let mut status = b.engine.watch();
+    within(60, b.engine.prepare_opponent(9)).await.unwrap();
+    within(60, status.wait_for(|s| s.state == EngineState::Ready)).await.unwrap();
+    b.engine.open_board(9, true);
+    b.engine.look_after_every(Duration::from_millis(40));
+    let first = engines_of(&home);
+    assert_eq!(first.len(), 1);
+    let ask = |size| { let e = b.engine.clone(); async move { e.choose(&empty(size), &"5k".parse().unwrap()).await.unwrap() } };
+    let t = Instant::now();
+    within(60, ask(9)).await;
+    println!("the first reply of an opponent that was ready: {:.1?}", t.elapsed());
+    // Longer than it stays without a game.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(engines_of(&home), first, "it stays as long as the game goes on");
+    b.engine.expect_opponent(false);
+    let gone = Instant::now();
+    while !engines_of(&home).is_empty() { assert!(gone.elapsed() < Duration::from_secs(20), "it is still there"); tokio::time::sleep(Duration::from_millis(20)).await; }
+    let s = b.engine.status().await;
+    assert!(s.state == EngineState::Ready && s.message.is_none() && s.human_available, "{s:?}");
+    b.engine.look_after_every(Duration::from_secs(5));
+    within(60, ask(19)).await;
+}
+
+fn own_networks() -> EngineSettings {
+    let nets = PathBuf::from(std::env::var_os("SIDESTONE_NETS").unwrap());
+    EngineSettings { quick_network: Some(nets.join(QUICK)), strong_network: Some(nets.join(STRONG)), human_network: Some(nets.join(HUMAN)), ..Default::default() }
+}
+
 /// Tauri's commands need futures that may move between threads. This only has to compile.
 #[allow(dead_code)]
 fn futures_can_move(e: &Engine, l: &Line) {

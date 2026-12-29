@@ -99,7 +99,7 @@ impl Evidence {
 
     /// Remembers that the strong network stands behind the answer.
     pub fn checked(&mut self, a: &Analysis) {
-        if a.depth == Depth::Checked {
+        if a.depth != Depth::Quick {
             self.engine = Some(format!("KataGo · {} visits", a.visits));
         }
     }

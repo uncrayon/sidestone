@@ -1,7 +1,10 @@
 // Mirrors crates/core/src/types.rs and src-tauri/src/session.rs. Points are GTP text; scores are Black's.
 export type Color = "black" | "white";
 export type Rules = "japanese" | "korean" | "chinese" | "aga" | "newZealand" | "trompTaylor";
-export type Depth = "quick" | "checked";
+/** "first" is a short look by the strong network: enough to clear a move, never to blame it. */
+export type Depth = "quick" | "first" | "checked";
+/** How moves are checked. "automatic" picks one of the others by the time a check takes here. */
+export type Judging = "automatic" | "thorough" | "light";
 export type Phase = "opening" | "middle" | "endgame" | "finished";
 export type Verdict = "best" | "good" | "slack" | "mistake" | "blunder";
 export type SourceKind = "engine" | "board" | "model";
@@ -16,7 +19,7 @@ export interface GameInfo { black: string; white: string; blackRank: string; whi
 
 // --- the open game ---
 export type GameKind = "play" | "record";
-export interface MoveItem { node: number; number: number; color: Color; point: string; verdict: Verdict | null; loss: number | null; scoreAfter: number | null; key: boolean }
+export interface MoveItem { node: number; number: number; color: Color; point: string; verdict: Verdict | null; loss: number | null; scoreAfter: number | null; key: boolean; /** It may be a mistake, and a longer look has still to tell. */ checking?: boolean }
 export type ThreadEntry =
   | { id: string; kind: "note"; moveNumber: number; note: Note; canTakeBack: boolean }
   | { id: string; kind: "question"; moveNumber: number; text: string }
@@ -66,10 +69,10 @@ export interface Settings {
   offerTakeBack: boolean; layers: Layers; layersWhilePlaying: "hint" | "always";
   phaseNotices: boolean; pauseWhileTyping: boolean; replaySeconds: number; stopAtKeyMoves: boolean;
   level: string /* your rank, "12k": sets how much the coach explains */;
-  engine: { path: string | null; config: string | null; quickNetwork: string | null; strongNetwork: string | null; humanNetwork: string | null; checkedVisits: number; threads: number };
+  engine: { path: string | null; config: string | null; quickNetwork: string | null; strongNetwork: string | null; humanNetwork: string | null; checkedVisits: number; judging: Judging; threads: number };
   ai: { provider: string; model: string | null; explainNotes: boolean; /** Address of a local or other OpenAI-compatible server. Null looks for one on this computer. */ localUrl?: string | null };
 }
 export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null; /** Part of the set that suits this computer. */ recommended?: boolean; /** It came inside the app: nothing to download, nothing to remove. */ included?: boolean; /** Who made it and under which licence. */ terms?: string }
-export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[]; /** A strong and a human-like network can be used, installed here or named in the settings. */ checkedAvailable?: boolean; humanAvailable?: boolean }
+export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[]; /** A strong and a human-like network can be used, installed here or named in the settings. */ checkedAvailable?: boolean; humanAvailable?: boolean; /** The way that is in use for the open game, and the seconds a check takes. Null before some were timed. */ judging?: { light: boolean; seconds: number | null } }
 export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "tooOld" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[]; /** Where to create a key. */ keyUrl?: string | null; /** The end of the saved key, to tell which one it is. */ keyHint?: string | null }
 export interface DownloadProgress { id: string; done: number; total: number | null; state: "running" | "done" | "failed" | "cancelled"; error: string | null }

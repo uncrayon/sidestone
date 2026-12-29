@@ -1,4 +1,4 @@
-import type { EngineStatus } from "./types";
+import type { EngineStatus, Judging } from "./types";
 
 /** Whether the opponent called "max" has only the small network to play with. */
 const quickOnly = (engine: EngineStatus | null) => engine?.checkedAvailable === false;
@@ -20,3 +20,19 @@ export const opponentName = (opponent: string | null, engine: EngineStatus | nul
 /** What is missing when the engine runs but nothing can judge a move, as right after the first start of an app with KataGo inside. */
 export const noVerdicts = (engine: EngineStatus | null): string | null =>
   engine?.state === "ready" && engine.checkedAvailable === false && !engine.message ? "Moves are not judged yet: that needs the strong network" : null;
+
+/** From this many visits on there is something to save. As LEAST_VISITS in crates/engine/src/host.rs. */
+const LEAST_VISITS = 10;
+
+const secondsText = (s: number) => (s < 1 ? "less than a second" : Math.round(s) === 1 ? "about 1 second" : `about ${Math.round(s)} seconds`);
+
+/** Which way of checking is in use, and why. */
+export function judgingSays(chosen: Judging, visits: number, engine: EngineStatus | null): string {
+  const now = engine?.judging;
+  const takes = now?.seconds == null ? null : `A check takes ${secondsText(now.seconds)} on this computer`;
+  if (chosen !== "thorough" && visits < LEAST_VISITS) return "Thorough. With so few visits a shorter look first saves nothing";
+  if (chosen === "automatic" && !takes && !now?.light) return "Thorough, until it is known how long a check takes on this computer";
+  const why = takes ?? "Checks were slow on this computer";
+  if (chosen === "light" || (chosen === "automatic" && now?.light)) return `Light.${chosen === "light" && !takes ? "" : ` ${why}.`} Moves get a short look first, and possible mistakes the full one`;
+  return `Thorough.${takes ? ` ${takes}.` : ""} Every move gets the full look`;
+}

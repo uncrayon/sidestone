@@ -5,12 +5,14 @@ mod assets;
 mod download;
 mod host;
 mod opponent;
+mod pace;
 mod process;
 
-pub use analysis::{Ask, Judged, Priority, QUICK_VISITS, move_loss};
+pub use analysis::{Ask, FIRST_VISITS, Judged, Priority, QUICK_VISITS, move_loss};
 pub use assets::{EngineAsset, Included, Kind, Role};
 pub use host::{DownloadProgress, DownloadState, Engine, EngineSettings, EngineState, EngineStatus};
 pub use opponent::{Action, Choice, FinalScore, Level};
+pub use pace::{Judging, Pace};
 
 /// Every message is written for the person using the app.
 #[derive(Debug, Clone, thiserror::Error)]

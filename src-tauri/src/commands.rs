@@ -29,6 +29,12 @@ pub async fn game_current(app: Running<'_>) -> Answer<Option<GameView>> { Ok(app
 pub async fn game_new(app: Running<'_>, options: NewGame) -> Answer<GameView> { app.new_game(options).await }
 
 #[tauri::command]
+pub async fn game_prepare(app: Running<'_>, size: u8) -> Answer<()> {
+    app.prepare_opponent(size);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn game_open(app: Running<'_>, id: String) -> Answer<GameView> { app.open_game(id).await }
 
 #[tauri::command]

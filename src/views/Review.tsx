@@ -101,6 +101,8 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
     setSaving(false);
   };
   const running = !!review && review.analysed < review.total;
+  // Moves that may be mistakes, and wait for the longer look that decides it.
+  const open = running ? game.line.filter((m) => m.checking && (!game.you || m.color === game.you)).length : 0;
   const without = noVerdicts(engine);
   const noEngine = engine && (engine.state === "missing" || engine.state === "failed" || without);
   return (
@@ -123,7 +125,7 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
           </div>
         ) : (
           <div className="view-running" role="status">
-            <span><Icon name="spinner" /> Checked {review.analysed} of {review.total} moves. More may still turn up.</span>
+            <span><Icon name="spinner" /> Checked {review.analysed} of {review.total} moves. {open > 0 ? `${plural(open, "move")} may be ${open === 1 ? "a mistake" : "mistakes"} and ${open === 1 ? "gets" : "get"} a longer look.` : "More may still turn up."}</span>
             <span className="go-progress" role="progressbar" aria-label="Moves checked" aria-valuemin={0} aria-valuemax={review.total} aria-valuenow={review.analysed}><span style={{ width: `${(review.analysed / review.total) * 100}%` }} /></span>
           </div>
         ))}

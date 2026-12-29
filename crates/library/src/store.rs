@@ -109,10 +109,14 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
-    /// How many positions the strong network has looked at.
+    /// How many positions the strong network has looked at. The app keeps its short looks with the
+    /// notes, and says there when one of them still waits for a longer one.
     fn checked(&self) -> u32 {
+        if self.thread["doubts"].as_u64() > Some(0) { return 0 }
         let depth = json!(Depth::Checked);
-        self.analyses.as_object().map_or(0, |all| all.values().filter(|a| a["depth"] == depth).count() as u32)
+        let mut nodes: HashSet<String> = self.analyses.as_object().into_iter().flatten().filter(|(_, a)| a["depth"] == depth).map(|(n, _)| n.clone()).collect();
+        nodes.extend(self.thread["firstLooks"].as_array().into_iter().flatten().map(|look| look[0].to_string()));
+        nodes.len() as u32
     }
 }
 
@@ -889,6 +893,12 @@ mod tests {
         let notes = |depth: &str| Sidecar { thread: json!(["hello"]), analyses: json!({"0": {"depth": "checked"}, "1": {"depth": depth}}) };
         library.set_sidecar(&own, &notes("quick")).unwrap();
         assert!(!library.get(&own).unwrap().analysed, "a quick look checks nothing");
+        // Short looks count as well, but not while one of them has left a doubt.
+        let short = |doubts: u32| Sidecar { thread: json!({"doubts": doubts, "firstLooks": [[0, {}], [1, {}]]}), ..notes("quick") };
+        library.set_sidecar(&own, &short(1)).unwrap();
+        assert!(!library.get(&own).unwrap().analysed);
+        library.set_sidecar(&own, &short(0)).unwrap();
+        assert!(library.get(&own).unwrap().analysed);
         library.set_sidecar(&own, &notes("checked")).unwrap();
         let ogs = new_id_of(library.add(Shelf::Downloaded, &[tree("(;SZ[9]PB[c]SO[https://online-go.com/game/7];B[aa])")]).unwrap());
         let gone = library.list(&all("1846-09-11")).unwrap().games.remove(0);

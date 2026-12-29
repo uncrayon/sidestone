@@ -63,6 +63,8 @@ export function on<K extends keyof Events>(event: K, handler: (payload: Events[K
 
 export const api = {
   gameCurrent: () => call<GameView | null>("game_current"),
+  /** Gets the opponent ready while the person still chooses. */
+  gamePrepare: (size: number) => call<void>("game_prepare", { size }),
   gameNew: (options: NewGame) => call<GameView>("game_new", { options }),
   gameOpen: (id: string) => call<GameView>("game_open", { id }),
   gamePlay: (point: string) => call<GameView>("game_play", { point }),

@@ -41,7 +41,9 @@ pub struct Line {
 pub enum Depth {
     /// Small network, few visits. May be wrong by ten points: never blame a move on this alone.
     Quick,
-    /// Strong network. The only depth a verdict may rest on.
+    /// Strong network, very few visits. Two of these can say that a move was fine, never that it was a mistake.
+    First,
+    /// Strong network. The only depth on which a move may be called a mistake.
     Checked,
 }
 

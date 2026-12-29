@@ -247,6 +247,15 @@ impl App {
         self.view()
     }
 
+    /// The window for a new game is open. The human-like network takes seconds to load, so it starts
+    /// now, unless a game that goes on needs it as it is.
+    pub fn prepare_opponent(self: &Arc<Self>, size: u8) {
+        if self.game.lock().unwrap().as_ref().is_some_and(plays_a_rank) { return }
+        let app = self.clone();
+        // If it fails, the game itself will say so.
+        tokio::spawn(async move { let _ = app.engine.prepare_opponent(size).await; });
+    }
+
     /// Ends the open game's work and writes it down.
     pub async fn close(&self) {
         if let Err(e) = self.save(false).await {
@@ -257,13 +266,19 @@ impl App {
         if let Some((_, cancel)) = old.and_then(|mut g| g.chat.take()) {
             cancel.cancel();
         }
+        self.engine.expect_opponent(false);
     }
 
-    fn take_in(self: &Arc<Self>, game: Game) {
+    fn take_in(self: &Arc<Self>, mut game: Game) {
         let generation = game.generation;
+        self.engine.open_board(game.tree.size(), plays_a_rank(&game));
+        game.check_lightly(self.engine.pace().light);
         *self.game.lock().unwrap() = Some(game);
         self.spawn(generation, self.clone().watch_the_board(generation));
-        self.spawn(generation, self.clone().work_behind(generation));
+        self.spawn(generation, self.clone().work_behind(generation, false));
+        for _ in 1..self.engine.side_by_side() {
+            self.spawn(generation, self.clone().work_behind(generation, true));
+        }
         self.after_change(generation);
     }
 
@@ -340,6 +355,7 @@ impl App {
             });
         }
         self.count_if_due(generation);
+        if let Some(goes_on) = self.with(generation, |g| plays_a_rank(g)) { self.engine.expect_opponent(goes_on) }
         let nodes = self.with(generation, |g| {
             let mut nodes = vec![g.current];
             nodes.extend(g.live().then(|| g.last_own()).flatten());
@@ -456,9 +472,11 @@ impl App {
         let mut status = self.engine.watch();
         loop {
             let now = status.borrow_and_update().clone();
+            let changed = self.game.lock().unwrap().as_mut().is_some_and(|g| g.check_lightly(now.judging.light));
             if now.state != EngineState::Failed {
                 self.revive();
             }
+            if changed { self.tell_now() }
             self.tell("engine://status", json!(now));
             if status.changed().await.is_err() { return }
         }
@@ -495,13 +513,14 @@ impl App {
         }
     }
 
-    /// Goes through the rest of the game while nothing else is asked.
-    async fn work_behind(self: Arc<Self>, generation: u64) {
+    /// Goes through the rest of the game while nothing else is asked. The light way has helpers, so
+    /// that several short looks go side by side.
+    async fn work_behind(self: Arc<Self>, generation: u64, helper: bool) {
         let mut pulse = self.pulse.subscribe();
         loop {
             pulse.borrow_and_update();
             let able = self.able();
-            let Some(sweep) = self.with(generation, |g| able.quick.then(|| g.sweep()).flatten()) else { return };
+            let Some(sweep) = self.with(generation, |g| (able.quick && !helper).then(|| g.sweep()).flatten()) else { return };
             if let Some((line, nodes)) = sweep {
                 let took = self.engine.analyse_game(&line, Depth::Quick, Priority::Background, |turn, a| {
                     if let Some(&node) = nodes.get(turn) { self.learned(generation, node, a, false, false) }
@@ -516,9 +535,17 @@ impl App {
                     }
                 }
             }
-            let Some(job) = self.with(generation, |g| g.next_behind(able)) else { return };
+            let Some(job) = self.with(generation, |g| g.next_behind(able, helper)) else { return };
             match job {
-                Some(job) => self.look(generation, job, false, &mut pulse).await,
+                Some(job) => {
+                    let (node, first) = (job.node, job.depth == Depth::First);
+                    self.look(generation, job, false, &mut pulse).await;
+                    if first {
+                        self.with(generation, |g| g.looking.remove(&node));
+                        // The last one back lets the longer looks begin.
+                        self.wake();
+                    }
+                }
                 None if pulse.changed().await.is_err() => return,
                 None => {}
             }
@@ -553,7 +580,7 @@ impl App {
     fn failed(self: &Arc<Self>, depth: Depth) {
         let status = self.engine.watch();
         // Without the strong network the quick one still draws the graph.
-        let only_checks = depth == Depth::Checked && { let s = status.borrow(); s.state != EngineState::Failed && !s.checked_available };
+        let only_checks = depth != Depth::Quick && { let s = status.borrow(); s.state != EngineState::Failed && !s.checked_available };
         if !only_checks { self.down.store(true, Ordering::SeqCst) }
         let here = self.game.lock().unwrap().as_ref().map(|g| (g.generation, g.current));
         // The coach stops waiting for a verdict and says what the board alone shows.
@@ -831,6 +858,11 @@ impl App {
         self.tell_now();
         Ok(())
     }
+}
+
+/// A game that needs the human-like network.
+fn plays_a_rank(g: &Game) -> bool {
+    g.live() && g.player.as_ref().is_some_and(|p| p.rank != "max")
 }
 
 /// Runs work that blocks away from the threads that serve the interface.

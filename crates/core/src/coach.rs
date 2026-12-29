@@ -245,7 +245,7 @@ fn idea<'a>(m: &'a MoveFacts, scene: &Scene, voice: &Voice, chips: &mut Vec<&'a 
     let place = in_region(region(at, size));
     let sound = m.verdict.is_some_and(|v| v <= Verdict::Good);
     let near_own = scene.before.points().any(|q| q.distance(at) <= 3 && scene.before.at(q) == Some(m.color));
-    let held = scene.before_analysis.filter(|a| a.depth == Depth::Checked && near_own && !sound).and_then(|a| hold(scene.before, &[at], m.color, &a.ownership));
+    let held = scene.before_analysis.filter(|a| a.depth != Depth::Quick && near_own && !sound).and_then(|a| hold(scene.before, &[at], m.color, &a.ownership));
     if held.is_some_and(|h| h > 0.85) {
         return format!("{here} is {place}, where the points were already {}.", if scene.you == Some(m.color) { "yours".into() } else { format!("{}'s", name(m.color)) });
     }
@@ -274,9 +274,9 @@ fn warnings(m: &MoveFacts) -> impl Iterator<Item = &Motif> {
         .filter_map(|k| m.motifs.iter().find(|f| f.kind == k))
 }
 
-/// How safely the mover holds their stones among these points after the move, by a checked analysis.
+/// How safely the mover holds their stones among these points after the move, by the strong network.
 fn held_after(m: &MoveFacts, scene: &Scene, points: &[String]) -> Option<f64> {
-    let after = scene.after_analysis.filter(|a| a.depth == Depth::Checked)?;
+    let after = scene.after_analysis.filter(|a| a.depth != Depth::Quick)?;
     let size = scene.before.size();
     let at = Point::from_gtp(&m.point, size)?;
     let stones: Vec<Point> = points.iter().filter_map(|p| Point::from_gtp(p, size)).filter(|&q| q == at || scene.before.at(q) == Some(m.color)).collect();
@@ -480,7 +480,7 @@ pub fn hint(step: HintStep, p: &Position, analysis: Option<&Analysis>, facts: &P
             format!("KataGo plays {}.{why}", mark(at, p.size()))
         }
     };
-    if a.depth == Depth::Quick {
+    if a.depth != Depth::Checked {
         text.push_str(" This is from a quick look, so it may change.");
     }
     let shown = step == HintStep::Move;

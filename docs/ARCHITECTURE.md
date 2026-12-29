@@ -14,7 +14,7 @@ Rust owns the state. The interface sends an intent and draws the `GameView` it g
 
 ## Rules that must hold
 
-1. **A verdict needs a `Checked` analysis of the position before and after the move, by the same network.** The quick network moves the graph; it never blames a move.
+1. **A verdict needs an analysis by the strong network of the position before and after the move, by the same network and with the same visits.** Only two `Checked` ones can say mistake or blunder. Two `First` ones can only say that a move was fine or a little slack. The quick network moves the graph; it never judges a move.
 2. **The model never judges.** It gets facts and read-only tools. Its answer is checked before it is shown as done: a point it names must be on the board and come from the facts, a tool result, the game, or the question; a stated number of points must match a fact of the same kind, with its sign and the side it belongs to. The lead now, the lead before or in a line that was looked at, what a move cost and the size of a territory are four kinds. Who leads, what the stones are and what was taken must be so on the board the question is about. A claim about this game that cannot be checked counts as false; general advice marked `[[model]]` stays unless it speaks of this game. Numbers in the question are not facts. A sentence that fails is removed, and the count is shown. Claims are read only in English. In another language the points and the numbers are checked, the answer is marked `unread`, and the interface says "not fully checked". A reworded note must be in English.
 3. **The app works with no model and with no engine.** Without a model, notes come from templates. Without an engine, the board, the library, replay and the motifs still work.
 4. **Do not give away the answer.** A note names the better move only after the player asks. It may say what that move does ("there was a move that cuts"), not where. Hints go area, idea, move.
@@ -29,6 +29,26 @@ Measured facts and traps, which reviewers must check the code against: [ENGINE-N
 `Quick`: small network (b6c96), about 16 visits, for the graph and territory at once. `Checked`: strong network (b18c384nbt), 40 visits by default, for the current position, its parent, and then the rest of the game in the background. A new position outranks background work, and background work is cancelled when it is no longer wanted.
 
 A loss of less than 1.5 times the mistake limit is within the noise of 40 visits, and a loss up to the blunder limit is often a larger one seen too small. Both sides of such a move get a second look with four times the visits before the word "mistake" is used. Analyses with different visits or by different networks are never compared: after the strong network is changed, the game is checked again, and a verdict stays until the new one is there. When only the strong or the human-like network fails, the engine stays ready and its status says what cannot be done. Without the strong network the opponent at full strength plays with the quick one, and the interface then calls it "Quick network". A program that is there but does not run gives the state `failed`, not `missing`.
+
+### Thorough and light
+
+The setting "How moves are checked" is automatic, thorough or light. Thorough is what is described above, and what fast computers get. Light does less work on the rest of the game, with the same strong network:
+
+1. Every position gets a `First` look with 4 visits, several side by side. The first task for the background is always this one; `game.rs` hands out one position to each of the helpers in `session.rs`.
+2. A move that lost 3 points or more there is in doubt, however large the loss is. The limit is half the person's limit for a mistake and never above 3. It gets no verdict, and the interface says "Checking".
+3. When all first looks are back, both sides of each move in doubt get the normal check. Only that one gives the verdict.
+
+The position on the board always gets the normal check at once, and the background stops for it. A note about the move on the board waits for that check. There is no third look with four times the visits in light: see [ENGINE-NOTES.md](ENGINE-NOTES.md) for what this costs. One that was made earlier still counts.
+
+`Game::sides` picks the pair of analyses a verdict rests on: two second looks, else two checks, else, only in light, two first looks. It never mixes them. When the way changes, `Game::check_lightly` judges every move again: what rested on checks stays, what rested on first looks goes. First looks are saved in the notes of a game as `firstLooks`.
+
+Automatic (`crates/engine/src/pace.rs`) times the real checks: the seconds for one position at the normal visits, without the wait before it, the start of the engine, or searches that ran beside others or were interrupted. It starts thorough. Three checks with a middle time above 2 seconds, or two above 4, make it light. It goes back only after seven new ones with a middle time below 1.8. The choice is kept in `engine/pace.json` for each engine, settings file, network, number of visits, number of threads and board size. A larger board that was not timed yet takes over "light" from a smaller one.
+
+### Engines that come and go
+
+Three engines run at most: quick, strong and human-like. On a processor each is started for the board of the open game, because KataGo is then much faster on small boards. `Inner::process` looks at the size before every question and starts the engine again for a larger board. `Process::ask` refuses a larger one in any case, because KataGo would never answer again. An engine that was made for a larger board is replaced when another game is opened, not in the middle of one.
+
+The strong and the human-like engine stop after ten minutes without a question. The human-like one stops after a minute when no game against a rank goes on, and it starts when the window for a new game opens. An engine that is stopped on purpose is `retired`: this is no crash, the status shows nothing, and a question that was on its way goes to the next one. An engine that runs but does not answer for two minutes is ended and counts as a crash.
 
 In a record the move after the one on the board is checked next, because a replay goes there. The replay waits for a check for up to 12 seconds and says so.
 
@@ -54,7 +74,7 @@ KataGo has no official download for macOS and for Linux on ARM. `scripts/build-k
 
 - **No answer can land on the wrong move.** Every question carries the game's `generation` and the node. Node ids are never used twice, so an answer about a move that was taken back, or about a game that was closed, finds nothing and is dropped. A reply of the opponent also carries a ticket, which taking back cancels.
 - **A played move returns at once.** The opponent is asked straight away and does not wait for the coach. The verdict comes when both sides of the move are checked, so the note may appear after the reply. Taking back removes your move and the reply.
-- Two loops work for each open game: one for the board in front of you, one for the rest of the game. Both end when another game is opened.
+- Two loops work for each open game: one for the board in front of you, one for the rest of the game. In the light way the second has helpers that only take first looks. All end when another game is opened.
 - A record whose line has more than 5,000 moves or notes is refused, so that no file can stop the app.
 - The program runs once: a second start brings the first window to the front, because two programs would write over each other's games.
 - The game's lock is held only for a moment, never while waiting for the engine, the disk or a model.
@@ -62,7 +82,7 @@ KataGo has no official download for macOS and for Linux on ARM. `scripts/build-k
 - `GameView.revision` counts up with every view. The interface ignores an older one. `GameView.problem` says why the opponent does not move. `GameView.removed` says that the file was deleted from the library while the game was open: it is not saved again by itself, only when the person asks.
 - A note is reworded by the model that is chosen when its turn comes, not by the one that was chosen when it was written.
 
-The whole path is tested without a window, with the real engine: set `SIDESTONE_KATAGO` and `SIDESTONE_NETS` and run `cargo test -p sidestone`.
+The whole path is tested without a window, with the real engine: set `SIDESTONE_KATAGO` and `SIDESTONE_NETS` and run `cargo test -p sidestone`. With `SIDESTONE_RECORDS` set to SGF files, `the_light_way_on_whole_records` checks them in both ways and prints the differences, the time and the visits.
 
 ## Commands (Tauri `invoke`, camelCase arguments)
 
@@ -72,6 +92,7 @@ Types are in `src/lib/types.ts`. Errors are strings a person can read.
 | --- | --- | --- |
 | `game_current` | | `GameView \| null` |
 | `game_new` | `options: NewGame` | `GameView` |
+| `game_prepare` | `size: number` | (the window for a new game is open: loads the human-like network) |
 | `game_open` | `id: string` (library id) | `GameView` |
 | `game_play` | `point: string` ("pass" too) | `GameView`; in a record it starts a variation |
 | `game_undo` | | `GameView` (takes back your last move and the reply) |

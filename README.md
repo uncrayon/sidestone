@@ -38,14 +38,18 @@ It is made for people who play a little, or who are coming back to the game. The
   played on OGS, because help from an engine during a game is cheating.
 - **The interface is in English only.** You can ask the model in another language, but then its answer is checked less:
   see below.
-- **Without a graphics card it is slow.** One checked move takes a few seconds, and a whole game many minutes.
+- **Without a graphics card it is slow.** One checked move takes a few seconds, and a whole game many minutes. When a check
+  takes more than about two seconds, Sidestone checks the rest of a game in a lighter way. You can choose this yourself
+  in the settings.
 
 ## How the coach stays honest
 
 Language models are often wrong about Go, and they sound sure of themselves. So each part has one job.
 
 1. **The engine judges.** A move is only called a mistake after the strong network has looked at the position before and
-   after it. When the result is close to the limit, both positions get a longer second look first.
+   after it. When the result is close to the limit, both positions get a longer second look first. On a slow
+   computer the rest of the game gets a short look by the same network, and every move that may be a mistake is then
+   checked in full before the app says so.
 2. **Rules explain.** Captures, atari, cuts and ladders are read from the board by ordinary code. The coach's own notes
    are built from these facts and from the engine's numbers. No model is needed.
 3. **The model only puts facts into words.** It gets the facts and can look things up in the open game, but it is told

@@ -12,6 +12,9 @@ use std::hash::{BuildHasher, RandomState};
 /// Searches behind a human-like move. They only decide about passing and resigning, as KataGo's
 /// guide to the human network advises: the move itself is drawn from what people play.
 const JUDGE_VISITS: u32 = 60;
+/// Enough where neither is in question, and a third of the work on a processor. Never one: then
+/// there is no candidate at all, which would read as a pass.
+const GLANCE_VISITS: u32 = 16;
 /// A pass that costs less than this means there is nothing left to play for.
 const PASS_COST: f64 = 0.5;
 /// Own turns in a row that must look lost before resigning.
@@ -101,43 +104,45 @@ impl Engine {
     }
 
     async fn like_a_person(&self, line: &Line, board: &Position, rank: &str) -> Result<Action> {
+        let glance = !nearly_over(board) && self.0.about().await?.on_cpu();
+        let mut reply = self.like_people(line, rank, if glance { GLANCE_VISITS } else { JUDGE_VISITS }).await?;
+        // A pass or a lost game is looked at properly before anything follows from it.
+        if glance && (best(&reply).eq_ignore_ascii_case("pass") || reply.root_info.as_ref().is_some_and(|r| may_resign(line) && behind(line, r.winrate, r.score_lead))) {
+            reply = self.like_people(line, rank, JUDGE_VISITS).await?;
+        }
+        let root = reply.root_info.as_ref().ok_or_else(|| Error::Other("The engine gave no answer for this position.".into()))?;
+        let choice = if best(&reply).eq_ignore_ascii_case("pass") { "pass".into() } else { draw(&reply, board, line.to_play, chance())? };
+        self.settle(line, board, choice, root.winrate, root.score_lead).await
+    }
+
+    /// The quick network's search, with how often people of the rank play each point.
+    async fn like_people(&self, line: &Line, rank: &str, visits: u32) -> Result<Reply> {
         let mut query = position(line)?;
-        query["maxVisits"] = json!(JUDGE_VISITS);
+        query["maxVisits"] = json!(visits);
         query["includePolicy"] = json!(true);
         // Unlike analysis, people answer the last move: the history has to count.
         query["overrideSettings"] = json!({"humanSLProfile": format!("rank_{rank}"), "ignorePreRootHistory": false, "rootNumSymmetriesToSample": 2});
-        let reply = self.0.search(Slot::Human, query, Priority::Current, |_| {}).await?;
-        let root = reply.root_info.as_ref().ok_or_else(|| Error::Other("The engine gave no answer for this position.".into()))?;
-        let best = reply.move_infos.iter().min_by_key(|m| m.order).map_or("pass", |m| m.r#move.as_str());
-        if best.eq_ignore_ascii_case("pass") { return self.settle(line, board, "pass".into(), root.winrate, root.score_lead).await; }
-        let choice = draw(&reply, board, line.to_play, chance())?;
-        self.settle(line, board, choice, root.winrate, root.score_lead).await
+        self.0.search(Slot::Human, query, Priority::Current, |_| {}).await
     }
 
     /// Passes when nothing is left to play for, resigns when it has been hopeless for long, and
     /// otherwise plays `wanted`.
     async fn settle(&self, line: &Line, board: &Position, wanted: String, winrate: f64, score: f64) -> Result<Action> {
         let area = line.size as usize * line.size as usize;
-        let sign = line.to_play.sign();
-        let behind = |winrate: f64, score: f64| {
-            let mine = if line.to_play == Color::Black { winrate } else { 1.0 - winrate };
-            mine < LOST && -score * sign > line.size as f64
-        };
-        if line.moves.len() * 10 > area * 4 && behind(winrate, score) && self.lost_for_long(line, behind).await? { return Ok(Action::Resign); }
+        if may_resign(line) && behind(line, winrate, score) && self.lost_for_long(line).await? { return Ok(Action::Resign); }
         if wanted.eq_ignore_ascii_case("pass") { return Ok(Action::Pass); }
         // A long capturing dance in settled territory ends here at the latest.
         if line.moves.len() > area * 3 { return Ok(Action::Pass); }
-        let late = board.stone_count() * 2 > area || board.passes() > 0;
-        if late && self.pass_costs(line, score).await? < PASS_COST { return Ok(Action::Pass); }
+        if nearly_over(board) && self.pass_costs(line, score).await? < PASS_COST { return Ok(Action::Pass); }
         Ok(Action::Play(wanted))
     }
 
     /// Whether the last own turns were all lost too. Asks the quick network, which mostly knows them from the graph.
-    async fn lost_for_long(&self, line: &Line, behind: impl Fn(f64, f64) -> bool + Send + Sync) -> Result<bool> {
+    async fn lost_for_long(&self, line: &Line) -> Result<bool> {
         for back in 1..LOST_TURNS {
             let Some(turn) = line.moves.len().checked_sub(back * 2) else { return Ok(false) };
             let a = self.analyse(&cut(line, turn), Depth::Quick, Priority::Current).await?;
-            if !behind(a.winrate, a.score) { return Ok(false); }
+            if !behind(line, a.winrate, a.score) { return Ok(false); }
         }
         Ok(true)
     }
@@ -161,6 +166,21 @@ impl Engine {
         let a = self.with_best_network(&line, JUDGE_VISITS, JUDGE_VISITS).await?;
         count(&line, &board, &a)
     }
+}
+
+/// The first choice of the search, or a pass when it has none.
+fn best(reply: &Reply) -> &str { reply.move_infos.iter().min_by_key(|m| m.order).map_or("pass", |m| m.r#move.as_str()) }
+
+/// From here on a pass may be the right move, and is weighed against the best one.
+fn nearly_over(board: &Position) -> bool { board.stone_count() * 2 > board.size() as usize * board.size() as usize || board.passes() > 0 }
+
+/// Nobody gives up early in a game.
+fn may_resign(line: &Line) -> bool { line.moves.len() * 10 > line.size as usize * line.size as usize * 4 }
+
+/// Whether the side to play has all but lost.
+fn behind(line: &Line, winrate: f64, score: f64) -> bool {
+    let mine = if line.to_play == Color::Black { winrate } else { 1.0 - winrate };
+    mine < LOST && -score * line.to_play.sign() > line.size as f64
 }
 
 /// A move drawn as often as people of the rank play it. Moves under one chance in a hundred are
