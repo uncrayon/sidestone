@@ -463,6 +463,7 @@ impl Inner {
             (Slot::Human, true) => Tune { searches: 1, threads: n.min(4), batch: 4, cache: 14, cpu: Some(n) },
             (Slot::Human, false) => Tune { searches: 1, threads: 4, batch: 4, cache: 17, cpu: None },
             (Slot::Quick, false) => Tune { searches: 16, threads: 1, batch: 16, cache: 17, cpu: None },
+            // Fewer threads were slower with Metal at forty visits: see docs/ENGINE-NOTES.md.
             (Slot::Strong, false) => Tune { searches: 4, threads: 4, batch: 16, cache: 17, cpu: None },
         };
         let (name, human) = match slot {

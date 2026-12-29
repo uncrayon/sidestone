@@ -20,7 +20,7 @@ Each point was tested with KataGo 1.19.0 before or during the build. Code that b
 
 ## For slow computers
 
-Measured with the processor version on one x86 computer with four cores. Nothing here was measured on a Raspberry Pi or a small MacBook.
+Measured with the processor version on one x86 computer with four cores, except the last point. Nothing here was measured on a Raspberry Pi or a small MacBook.
 
 - **One search gets one thread for each 8 visits.** A search of 4 visits uses one core, whatever the settings say. So first looks go side by side: 8 of them took 2.5 s one by one and 1.0 s together.
 - **First looks find what to check, not what to say.** 411 moves of public games, of which 71 were mistakes by a far longer search: 40 visits for all missed 6 and called 3 moves a mistake that were none. 4 visits first, and 40 from a loss of 3 points on, gave the same 6 and 3, and missed no blunder. From 4 points on it missed one more. A move that is the first look's own best choice can still be in doubt: asking about it costs one move in 200.
@@ -38,3 +38,14 @@ Measured with the processor version on one x86 computer with four cores. Nothing
 - **A question about a board larger than `maxBoardXSizeForNNBuffer` stops KataGo for good.** The log says "Async bot thread failed", the program lives on, `query_version` still answers, and no question gets an answer any more, not even one about a small board. Smaller boards than the buffer are fine. With the buffer at the size of the board, the strong network is 2.5 times faster on 9x9 and 1.5 times on 13x13. This is only set on the processor versions, and never over the person's own settings file.
 - **The opponent needs few visits.** 16 against 60 at 368 positions from 33 games, from two fifths of a full board on: every pass and every lost game that 60 visits saw, 16 saw too. 16 saw three more, and those are asked again with 60, as is every position after that and what a pass costs. It halves the processor's work (0.47 s against 1.04 s); the time to answer is about the same with four cores, because the human-like network is most of it. With 1 visit there are no candidates at all, which reads as a pass.
 - **The cache for positions.** A record of 260 moves was asked again at 40 visits after the first pass. With 2^17 or 2^15 entries this cost 0.22 ms a visit, with 2^14 0.34, with 2^13 1.4, and 2.3 without any. So 2^15 for the strong engine and 2^14 for the others. The memory it saves only shows in long sessions: after 58,000 visits it was 109 MB with 2^14 and 122 MB with 2^17.
+- **Metal keeps its settings.** Our own Metal engine was timed on GitHub's macOS 15 and macOS 26 computers, three times for each setting. Both are virtual ("Apple M1 (Virtual)"), so a real Mac may rank the settings in another way, and will have other times. Time for one 19x19 position, macOS 15 and macOS 26:
+
+  | what the app asks | settings now | others |
+  | --- | --- | --- |
+  | 40 visits, one position | 4 threads: 0.76 and 0.66 s | 1 thread: 0.88 and 0.71 s, 2: 0.95 and 0.72 s, 3: 0.82 and 0.67 s, 5: 0.73 and 0.58 s |
+  | 160 visits, one position | 4 threads: 2.87 and 2.31 s | 1 thread: 3.68 and 2.81 s, 8: 2.43 and 2.03 s |
+  | 4 visits, seven side by side | 4 searches: 0.094 and 0.083 s | 8 searches: 0.070 and 0.059 s, but one run in three was slower than now on macOS 15 |
+  | opponent, 60 visits | 4 threads: 0.31 and 0.27 s | 1 thread: 0.28 and 0.25 s |
+  | opponent, 16 visits | 4 threads: 0.21 and 0.18 s | 1 thread: 0.13 and 0.10 s |
+
+  An older test found one thread faster in long searches. At the visits of the app it is slower. More than four win a little time, but as a rule more threads make a short search weaker. That was not measured here, so four stay. The opponent asks for 60 visits on Metal, where one thread wins no more than the runs differ among themselves. One thread is clearly better only with 16 visits, which only the processor versions use: try it again if that changes.
