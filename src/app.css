@@ -86,7 +86,7 @@ kbd { font: inherit; font-size: 12px; color: var(--fg-dim); }
 .moves-section .go-group-label { padding-left: var(--space-m); }
 .moves { flex: 1; min-height: 0; overflow: auto; }
 .move-row.go-row { gap: 8px; min-height: 34px; padding: 2px var(--space-m); box-shadow: none; }
-.move-row .go-caption { width: 26px; }
+.move-row .go-num { width: 26px; }
 .move-row:focus-visible { outline-offset: -2px; }
 
 /* The board takes the largest square that fits between the two player bars. */

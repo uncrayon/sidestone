@@ -4,7 +4,7 @@ import { isLive, rankText, toXY } from "../lib/board";
 import { noVerdicts } from "../lib/engine";
 import { parseRich } from "../lib/rich";
 import { toast, useStore } from "../lib/store";
-import type { GameView, Review as Findings } from "../lib/types";
+import type { GameView, MoveItem, Review as Findings } from "../lib/types";
 import { Icon } from "../components/Icon";
 import { VerdictChip } from "../components/MoveNote";
 import { phaseName } from "../components/PositionPanel";
@@ -125,14 +125,14 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
           </div>
         ) : (
           <div className="view-running" role="status">
-            <span><Icon name="spinner" /> Checked {review.analysed} of {review.total} moves. {open > 0 ? `${plural(open, "move")} may be ${open === 1 ? "a mistake" : "mistakes"} and ${open === 1 ? "gets" : "get"} a longer look.` : "More may still turn up."}</span>
+            <span><Icon name="spinner" /> Checked {review.analysed} of {review.total} moves. {open > 0 ? `${plural(open, "move")} ${open === 1 ? "gets" : "get"} a longer look before anything is said about ${open === 1 ? "it" : "them"}.` : "More may still turn up."}</span>
             <span className="go-progress" role="progressbar" aria-label="Moves checked" aria-valuemin={0} aria-valuemax={review.total} aria-valuenow={review.analysed}><span style={{ width: `${(review.analysed / review.total) * 100}%` }} /></span>
           </div>
         ))}
         {review && (
           <>
             <Turns line={game.line} review={review} onGoto={onGoto} />
-            {review.analysed > 0 && <Summary review={review} running={running} />}
+            {review.analysed > 0 && <Summary line={game.line} review={review} running={running} />}
             <Again game={game} review={review} running={running} onGoto={onGoto} onTry={onTry} />
           </>
         )}
@@ -142,18 +142,20 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
 }
 
 /** Best part, costliest part, and the one thing to practise. */
-function Summary({ review, running }: { review: Findings; running: boolean }) {
+function Summary({ line, review, running }: { line: MoveItem[]; review: Findings; running: boolean }) {
   const { phases, practise } = review;
   const each = (p: Findings["phases"][number]) => p.lost / Math.max(1, p.to - p.from + 1);
   const best = phases.length > 1 ? phases.reduce((a, b) => (each(b) < each(a) ? b : a)) : null;
   const worst = phases.length ? phases.reduce((a, b) => (b.lost > a.lost ? b : a)) : null;
   const lost = !!worst && worst.lost >= 0.5;
   const bad = lost ? review.moves.filter((m) => m.moveNumber >= worst.from && m.moveNumber <= worst.to).length : 0;
+  // The list below names only the costliest moves of the game, so this part may have others.
+  const others = lost && line.some((m) => m.number >= worst.from && m.number <= worst.to && (m.verdict === "mistake" || m.verdict === "blunder"));
   return (
     <div className="view-tiles">
       {/* Until every move is checked, "best part" would only mean "not looked at yet". */}
       {best && best !== worst && !running && <Tile label="Best part" title={phaseName(best.phase)} text={best.lost < 0.5 ? `Close to even for ${plural(best.to - best.from + 1, "move")}` : `${pointsText(best.lost)} lost in ${plural(best.to - best.from + 1, "move")}`} />}
-      {lost && <Tile label={running ? "Most points lost so far" : "Most points lost"} title={phaseName(worst.phase)} text={`${pointsText(worst.lost)} lost${bad ? `, ${plural(bad, "move")} to look at again` : " in small steps"}`} />}
+      {lost && <Tile label={running ? "Most points lost so far" : "Most points lost"} title={phaseName(worst.phase)} text={`${pointsText(worst.lost)} lost${bad ? `, ${plural(bad, "move")} to look at again` : others ? "" : " in small steps"}`} />}
       {practise && <Tile label="Practise next" title={practise.title} text={practise.text} />}
     </div>
   );

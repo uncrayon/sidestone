@@ -18,7 +18,8 @@ export function ScoreGraph({ view, height }: { view: GameView; height: number })
     for (const m of line) {
       if (m.scoreAfter === null) pen = false;
       else {
-        d += `${pen ? "L" : "M"}${m.number} ${(-m.scoreAfter).toFixed(1)}`;
+        // A score beyond the scale stays in sight at its edge.
+        d += `${pen ? "L" : "M"}${m.number} ${Math.max(-scale, Math.min(scale, -m.scoreAfter)).toFixed(1)}`;
         pen = true;
       }
     }
@@ -39,7 +40,7 @@ export function ScoreGraph({ view, height }: { view: GameView; height: number })
       <svg className="go-graph" viewBox={`0 ${-scale - 2} ${width} ${2 * scale + 4}`} preserveAspectRatio="none" aria-hidden="true">
         <path className="go-graph-zero" d={`M0 0H${width}`} />
         <path className="go-graph-line" d={path} />
-        {marks.map((m) => <path key={m.node} d={`M${m.number} ${scale - 2}V${scale + 2}`} stroke={`var(--verdict-${m.verdict})`} strokeWidth="3" vectorEffect="non-scaling-stroke" />)}
+        {marks.map((m) => <path key={m.node} d={`M${m.number} ${scale * 0.9}V${scale + 2}`} stroke={`var(--verdict-${m.verdict})`} strokeWidth="3" vectorEffect="non-scaling-stroke" />)}
         <path className="go-graph-now" d={`M${moveNumber} ${-scale - 2}V${scale + 2}`} />
       </svg>
     </div>

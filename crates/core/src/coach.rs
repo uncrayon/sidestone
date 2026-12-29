@@ -665,7 +665,8 @@ fn headline(mistakes: &[&ReviewMove], lost: f64, rest: f64, analysed: usize, tot
     // The table of phases counts these too, so they are named beside the large ones.
     let smaller = if rest >= 1.0 { format!(" Smaller losses add up to {}{}.", if mistakes.is_empty() { "" } else { "another " }, points(rest)) } else { String::new() };
     if mistakes.is_empty() {
-        return format!("No {}mistakes found.{smaller}{so_far}", if yours { "" } else { "large " });
+        // Moves that are not checked may well be mistakes, so nothing sounds like a result yet.
+        return format!("No {}mistakes found{}.{smaller}{so_far}", if yours { "" } else { "large " }, if analysed < total { " yet" } else { "" });
     }
     let n = mistakes.len();
     let moves = format!("{} {}{}", capital(&number(n)), if yours { "of your move" } else { "move" }, if yours || n > 1 { "s" } else { "" });
