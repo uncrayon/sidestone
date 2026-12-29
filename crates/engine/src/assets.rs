@@ -408,10 +408,10 @@ pub async fn probe(program: &Program) -> Result<About> {
         .map_err(|e| Error::Failed(format!("The engine doesn't start on this computer: {e}")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     About::parse(&text).ok_or_else(|| {
-        let mut why = String::from_utf8_lossy(&out.stderr).into_owned();
+        let why = String::from_utf8_lossy(&out.stderr);
         // A shell writes this line, but we start the program without one.
         #[cfg(unix)]
-        if std::os::unix::process::ExitStatusExt::signal(&out.status) == Some(4) { why.push_str("\nIllegal instruction"); }
+        let why = if std::os::unix::process::ExitStatusExt::signal(&out.status) == Some(4) { why + "\nIllegal instruction" } else { why };
         Error::Failed(format!("This KataGo doesn't start on this computer. {}", crate::process::explain(&why)))
     })
 }
