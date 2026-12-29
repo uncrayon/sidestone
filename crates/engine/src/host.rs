@@ -275,7 +275,12 @@ impl Inner {
     pub async fn process(self: &Arc<Self>, slot: Slot) -> Result<Arc<Process>> {
         let at = slot as usize;
         let mut seat = self.seats[at].lock().await;
-        if let Some(why) = self.news.lock().unwrap()[at].failed.clone() { return Err(Error::Failed(why)); }
+        let failed = self.news.lock().unwrap()[at].failed.clone();
+        if let Some(why) = failed {
+            // `follow` may have noted the failure and not told of it yet: the state must not lag behind the answer.
+            self.publish();
+            return Err(Error::Failed(why));
+        }
         if let Some(p) = &seat.process {
             if !p.is_dead() { return Ok(p.clone()); }
             let end = p.stage.borrow().clone();
