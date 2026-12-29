@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": ["engine/sidestone-katago"],
+    "resources": {
+      "engine/kata1-b6c96-s175395328-d26788732.txt.gz": "engine/kata1-b6c96-s175395328-d26788732.txt.gz",
+      "licences/engine.txt": "katago-licences.txt"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}

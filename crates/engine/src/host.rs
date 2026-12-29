@@ -1,6 +1,6 @@
 //! Looks after up to three engines: the quick one, the strong one, and one with the human network.
 //! Each starts when first needed and is started again if it stops, up to a limit.
-use crate::assets::{About, Assets, EngineAsset, Role, probe};
+use crate::assets::{About, Assets, EngineAsset, Included, Role, probe};
 use crate::download::Cancel;
 use crate::process::{Launch, Process, Stage, Tune};
 use crate::{Error, Result, analysis};
@@ -118,9 +118,9 @@ pub(crate) struct Inner {
 pub struct Engine(pub(crate) Arc<Inner>);
 
 impl Engine {
-    /// Nothing starts until the first question. `app_data` is the app's own folder.
-    pub fn new(app_data: &Path, settings: EngineSettings) -> Self {
-        let assets = Assets::new(app_data);
+    /// Nothing starts until the first question. `app_data` is the app's own folder for its data.
+    pub fn new(app_data: &Path, included: Included, settings: EngineSettings) -> Self {
+        let assets = Assets::new(app_data, included);
         let blank = EngineStatus { state: EngineState::Missing, version: None, backend: None, message: None, assets: vec![], checked_available: false, human_available: false };
         let inner = Inner {
             data: app_data.to_path_buf(), assets, settings: Mutex::new(settings), about: Mutex::default(), publishing: Mutex::default(), seats: Default::default(),

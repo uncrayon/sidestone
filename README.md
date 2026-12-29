@@ -62,8 +62,8 @@ ones and took out 21 of 30 false ones, so about a third got through. When someth
 
 ## What is downloaded
 
-The app downloads nothing until you ask for it. At the first start it offers one build of KataGo and three networks.
-Files come from the projects themselves, over HTTPS, and are checked against a known SHA-256 hash.
+The app downloads nothing until you ask for it. At the first start it offers what is still missing: one build of KataGo and
+three networks. Files come from the projects themselves, over HTTPS, and are checked against a known SHA-256 hash.
 
 | What | What it is for | From | Size |
 | --- | --- | --- | --- |
@@ -75,9 +75,15 @@ Files come from the projects themselves, over HTTPS, and are checked against a k
 
 There is a build for graphics cards and two for processors. The app recommends one for your computer.
 
-On **macOS** KataGo has no official download. Install it with [Homebrew](https://formulae.brew.sh/formula/katago): `brew
-install katago`. The app finds it when you come back to its window. On other computers without an official build, such
-as ARM machines, build KataGo yourself and choose the program in Settings.
+KataGo has no official download for **macOS** and for **Linux on ARM**, such as a Raspberry Pi.
+
+- **From the next release on** (newer than v0.1.0), the app for these computers has KataGo and the quick network inside. The
+  score graph and the territory work at once, without the internet. The strong and the human network are still downloads.
+- **In v0.1.0** the Mac app has no KataGo inside. Install it with [Homebrew](https://formulae.brew.sh/formula/katago): `brew
+  install katago`. The app finds it when you come back to its window. There is no v0.1.0 for Linux on ARM.
+
+The app takes the first engine it finds: the program you chose in Settings, one you downloaded in the app, the one inside
+the app, then one that is installed on your computer.
 
 Collections of professional games come from [Andries Brouwer's page at CWI Amsterdam](https://homepages.cwi.nl/~aeb/go/games/).
 They range from 65 KB to 48 MB for the whole database, and you choose which ones to get. He writes that he claims no
@@ -121,11 +127,12 @@ version. Comments in game files are never sent to a model. A local model keeps e
 
 Download the file for your computer from [Releases](https://github.com/uncrayon/sidestone/releases):
 
-- **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. Then run
-  `brew install katago`, because KataGo has no official Mac download.
+- **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. With v0.1.0, also run
+  `brew install katago`. From the next release on KataGo is inside, and the app needs macOS 13 or newer.
 - **Windows**: the `-setup.exe`. Windows may say that it protected your PC, because the app is not signed there yet. Choose
   "More info", then "Run anyway".
-- **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`.
+- **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`. From the next release on there are also packages
+  for ARM (`arm64` or `aarch64`), for systems as new as Ubuntu 22.04.
 
 ## Run it from source
 
@@ -141,10 +148,11 @@ You need:
 sudo apt install build-essential curl file pkg-config libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev libssl-dev libxdo-dev
 ```
 
-KataGo's own Linux build needs glibc 2.34 and OpenSSL 3, so Ubuntu 22.04 or newer. To save an API key you need a
+KataGo's official Linux build needs glibc 2.34 and OpenSSL 3, so Ubuntu 22.04 or newer. To save an API key you need a
 keychain such as GNOME Keyring or KWallet.
 
-**macOS**: `xcode-select --install`, then `brew install katago`.
+**macOS**: `xcode-select --install`, then `brew install katago`. A build of your own has no KataGo inside. The one in the
+releases comes from [scripts/build-katago.sh](scripts/build-katago.sh).
 
 **Windows**: the Microsoft C++ Build Tools with "Desktop development with C++", and WebView2, which Windows 11 already has.
 
@@ -185,6 +193,18 @@ processes, and the packed file starts one more. The networks must keep their ori
 
 `.github/workflows/release.yml` builds the installers. Start it by hand to try them, or push a tag such as `v0.1.0` that
 matches `package.json` to get a draft release.
+
+For macOS and for Linux on ARM it first builds KataGo with `scripts/build-katago.sh` and puts it into the app with
+`src-tauri/tauri.engine.conf.json`. The script names every source by its SHA-256 hash and stops when the program needs a
+library that is not part of the system. At the end the workflow opens each of these packages on a computer without
+Homebrew and has the engine inside look at a position. To make such an app on your own Mac or ARM machine:
+
+```sh
+scripts/build-katago.sh aarch64-apple-darwin
+npx tauri build --config src-tauri/tauri.engine.conf.json
+```
+
+`sidestone --check-engine` says whether the app finds the engine inside it, and whether that one works.
 
 The Mac app is signed and notarized when the repository has these five secrets. With none of them it is built unsigned.
 
@@ -235,4 +255,4 @@ and to Online Go Server for its open game records. None of them is connected wit
 ## License
 
 [MIT](LICENSE). Parts made by others are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The app shows both, with
-the licence texts of its Rust packages, under "About and licences" in the main menu.
+the licence texts of its Rust packages and of the KataGo inside it, under "About and licences" in the main menu.

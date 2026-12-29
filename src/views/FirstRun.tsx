@@ -19,6 +19,12 @@ export function recommended(assets: EngineAsset[]): EngineAsset[] {
   return [...(engine ? [engine] : []), ...assets.filter((a) => a.kind === "network" && (a.recommended ?? true))];
 }
 
+/** Whether the person has seen to the engine. What came inside the app was there before they did anything. */
+export function engineDone(set: EngineAsset[], running: (id: string) => boolean): boolean {
+  const own = set.filter((a) => !a.included);
+  return own.length ? own.some((a) => a.installed || running(a.id)) : set.length > 0;
+}
+
 /** Three short questions at the first start. Each can be skipped, and changed later in Settings. */
 export default function FirstRun({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
@@ -58,7 +64,7 @@ function NextButton({ step, settings, onNext }: { step: number; settings: Settin
   const engine = useStore((s) => s.engine);
   const downloads = useDownloads();
   const model = useStore((s) => s.providers.some((p) => p.id === settings.ai.provider && p.state === "ready"));
-  const done = step === 0 || (step === 1 ? recommended(engine?.assets ?? []).some((a) => a.installed || downloads[a.id]?.state === "running") : model);
+  const done = step === 0 || (step === 1 ? engineDone(recommended(engine?.assets ?? []), (id) => downloads[id]?.state === "running") : model);
   const last = step === STEPS.length - 1;
   return <button type="button" className={`go-btn ${done ? "go-btn-suggested" : ""}`} onClick={onNext}>{last ? (done ? "Start" : "Start without a model") : done ? "Continue" : "Skip for now"}</button>;
 }
@@ -92,10 +98,11 @@ function Engine({ title }: { title: Title }) {
   const set = recommended(engine?.assets ?? []);
   const waiting = set.filter((a) => a.available && !a.installed && downloads[a.id]?.state !== "running");
   const bytes = waiting.reduce((n, a) => n + a.bytes, 0);
+  const included = set.some((a) => a.kind === "engine" && a.included);
   return (
     <>
       <h1 ref={title} tabIndex={-1} className="go-title-1">The engine judges the moves</h1>
-      <p className="view-first-text">KataGo is a strong Go program that runs on this computer. The coach needs it to find mistakes, and to play against you. Without it you can still open, replay and save games.</p>
+      <p className="view-first-text">KataGo is a strong Go program that runs on this computer. The coach needs it to find mistakes, and to play against you. {included ? "It came with Sidestone and already draws the score and the territory. To judge your moves it needs the strong network, and to play like a person the human one." : "Without it you can still open, replay and save games."}</p>
       {waiting.length > 0 && (
         <div className="view-install">
           <span className="go-spacer"><b>Recommended for this computer</b><small className="go-dim">{bytesText(bytes)} to download. You can go on while it runs.</small></span>

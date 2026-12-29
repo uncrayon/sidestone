@@ -9,7 +9,7 @@ export function tryText(trying: { number: number; point: string; loss: number | 
   const move = view.variation ? view.line[number - 1] : undefined;
   if (!move) return `Find a better move than ${point === "pass" ? "the pass" : point}, and play it on the board. ${loss && loss >= 1 ? `${old} cost about ${points(loss)}.` : ""}`.trim();
   const name = move.point === "pass" ? "The pass" : move.point;
-  if (move.verdict === null) return canCheck ? `Checking ${move.point === "pass" ? "the pass" : move.point} with KataGo…` : `The engine is needed to say how good ${move.point === "pass" ? "the pass" : move.point} is.`;
+  if (move.verdict === null) return canCheck ? `Checking ${move.point === "pass" ? "the pass" : move.point} with KataGo…` : `The strong network is needed to say how good ${move.point === "pass" ? "the pass" : move.point} is.`;
   if (move.verdict === "best" || move.verdict === "good") return `Well found. ${name} is a good move here.`;
   const cost = `${name} costs about ${points(move.loss ?? 0)}`;
   // Two checks of the same position differ by a point or so.

@@ -1,6 +1,6 @@
 // A stand-in for the Rust side, for working on the interface in a plain browser. Loaded only by the
 // development server (see backend.ts). The two long games carry real KataGo output.
-// Open with ?at=98, ?at=230, ?game=shusaku or ?first to start somewhere else.
+// Open with ?at=98, ?at=230, ?game=shusaku, ?first or ?included to start somewhere else.
 import data from "./mock-data.json";
 import type { Backend } from "./backend";
 import { emptyBoard, groupAt, handicapPoints, lead, other, place, toPoint, toXY, type Stones } from "./board";
@@ -45,7 +45,14 @@ const engine: EngineStatus = {
   ],
 };
 engine.humanAvailable = false;
-if (params.has("first")) for (const a of engine.assets) a.installed = false;
+// ?included: as on a Mac, with KataGo and the quick network inside the app.
+if (params.has("included")) {
+  engine.assets = engine.assets.filter((a) => a.id !== "engine-opencl" && a.id !== "engine-cpu");
+  for (const a of engine.assets.slice(0, 2)) Object.assign(a, { included: true, available: false, installed: true });
+  Object.assign(engine.assets[0], { id: "engine-included", name: "KataGo", text: "The Go engine that judges every move. It came with Sidestone.", bytes: 10_882_992 });
+  engine.assets[2].installed = false;
+  Object.assign(engine, { state: "ready", backend: "Metal", checkedAvailable: false });
+} else if (params.has("first")) for (const a of engine.assets) a.installed = false;
 const providers: AiProvider[] = [
   { id: "claude", name: "Claude", kind: "plan", state: "ready", detail: "Uses your Claude plan through Claude Code", models: [{ id: "sonnet", name: "Claude Sonnet" }, { id: "opus", name: "Claude Opus" }, { id: "haiku", name: "Claude Haiku" }] },
   { id: "codex", name: "ChatGPT", kind: "plan", state: "signedOut", detail: "Uses your ChatGPT plan. Run `codex login` in a terminal to sign in.", models: [] },
@@ -470,6 +477,7 @@ const commands: Record<string, (a: never) => unknown> = {
     const a = engine.assets.find((x) => x.id === id)!;
     void download(id, a.bytes, () => {
       a.installed = true;
+      if (id === "network-strong") engine.checkedAvailable = true;
       if (engine.assets.filter((x) => ["engine-cpu-avx2", "network-quick", "network-strong"].includes(x.id)).every((x) => x.installed)) engine.state = "ready";
       emit("engine://status", engine);
     });

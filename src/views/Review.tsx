@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/backend";
 import { isLive, rankText, toXY } from "../lib/board";
+import { noVerdicts } from "../lib/engine";
 import { parseRich } from "../lib/rich";
 import { toast, useStore } from "../lib/store";
 import type { GameView, Review as Findings } from "../lib/types";
@@ -100,7 +101,8 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
     setSaving(false);
   };
   const running = !!review && review.analysed < review.total;
-  const noEngine = engine && (engine.state === "missing" || engine.state === "failed");
+  const without = noVerdicts(engine);
+  const noEngine = engine && (engine.state === "missing" || engine.state === "failed" || without);
   return (
     <main className="view-main view-page">
       <div className="view-review">
@@ -117,7 +119,7 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
         {running && (noEngine ? (
           <div className="view-notice" role="status">
             <Icon name="warn" className="view-warn" />
-            <span className="go-spacer"><b>{plural(review.total - review.analysed, "move")} not checked.</b> {engine.state === "missing" ? "Install the engine in Settings, and the review fills in by itself." : engine.message ?? "The engine stopped. Start it again in Settings."}</span>
+            <span className="go-spacer"><b>{plural(review.total - review.analysed, "move")} not checked.</b> {without ? "That needs the strong network. Download it in Settings, and the review fills in by itself." : engine.state === "missing" ? "Install the engine in Settings, and the review fills in by itself." : engine.message ?? "The engine stopped. Start it again in Settings."}</span>
           </div>
         ) : (
           <div className="view-running" role="status">

@@ -1,6 +1,8 @@
 # Builds the installers for macOS, Windows and Linux.
 # A version tag (git tag v0.1.0 && git push origin v0.1.0) attaches them to a draft release.
 # Started by hand, it makes no release: the installers stay with the run.
+# KataGo has no official download for macOS and for Linux on ARM, so we build it here and put it inside
+# those apps, with the quick network. Each finished package is then opened and its engine tried.
 # With the five Apple secrets (README, Releases) the Mac app is signed and notarized; without them it
 # is built unsigned. Nothing is signed for Windows yet.
 name: Release
@@ -14,20 +16,78 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  engine:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
+          # On an Intel Mac, because the script tries what it built.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    name: engine (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      # The script names every source by its hash, so the same script gives the same engine.
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: src-tauri/engine
+          key: engine-${{ matrix.target }}-${{ hashFiles('scripts/build-katago.sh', 'scripts/check-engine.sh', 'src-tauri/licences/engine.txt', 'src-tauri/licences/network.txt') }}
+
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y cmake ninja-build zlib1g-dev
+          else
+            command -v cmake >/dev/null || brew install cmake
+            command -v ninja >/dev/null || brew install ninja
+            command -v pkg-config >/dev/null || brew install pkgconf
+          fi
+
+      - name: Build KataGo
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/build-katago.sh ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.target }}
+          path: src-tauri/engine/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: engine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            engine: true
           - os: macos-latest
             target: x86_64-apple-darwin
+            engine: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
           # The oldest supported Ubuntu, so the Linux build runs on older systems too.
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            engine: true
+    name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -46,7 +106,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev pkg-config patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev pkg-config patchelf xdg-utils
 
       - uses: actions/setup-node@v5
         with:
@@ -101,7 +161,19 @@ jobs:
 
       - run: npm ci
 
-      - run: npx tauri build --target ${{ matrix.target }}
+      - name: The engine for inside the app
+        if: matrix.engine
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-${{ matrix.target }}
+          path: src-tauri/engine
+
+      - name: Build the app
+        shell: bash
+        run: |
+          # An artifact forgets that a file is a program.
+          if [ "${{ matrix.engine }}" = true ]; then chmod 755 src-tauri/engine/sidestone-katago-*; fi
+          npx tauri build --target ${{ matrix.target }} ${{ matrix.engine && '--config src-tauri/tauri.engine.conf.json' || '' }}
 
       - name: Check the Mac signature and notarization
         if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
@@ -110,10 +182,18 @@ jobs:
           set -euo pipefail
           app="target/${{ matrix.target }}/release/bundle/macos/Sidestone.app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          info=$(codesign --display --verbose=4 "$app" 2>&1)
-          echo "$info" | grep -E '^(Authority|TeamIdentifier|Timestamp)'
-          echo "$info" | grep '^Authority=Developer ID Application:' >/dev/null ||
-            { echo "::error::The app is not signed with a Developer ID Application certificate."; exit 1; }
+          # The engine is a program of its own: it needs its own signature, by the same team as the app.
+          for program in "$app" "$app/Contents/MacOS/sidestone-katago"; do
+            info=$(codesign --display --verbose=4 "$program" 2>&1)
+            echo "$info" | grep -E '^(Executable|CodeDirectory|Authority|TeamIdentifier|Timestamp)'
+            echo "$info" | grep '^Authority=Developer ID Application:' >/dev/null ||
+              { echo "::error::$program is not signed with a Developer ID Application certificate."; exit 1; }
+            echo "$info" | grep -E '^CodeDirectory.*flags=0x[0-9a-f]+\([a-z,]*runtime' >/dev/null ||
+              { echo "::error::$program is not signed for the hardened runtime."; exit 1; }
+            echo "$info" | grep '^Timestamp=' >/dev/null || { echo "::error::The signature of $program has no timestamp."; exit 1; }
+            echo "$info" | sed -n 's/^TeamIdentifier=//p' >>"$RUNNER_TEMP/teams"
+          done
+          [ "$(sort -u "$RUNNER_TEMP/teams" | wc -l)" -eq 1 ] || { echo "::error::The app and its engine are signed by different teams."; exit 1; }
           xcrun stapler validate "$app"
 
       - name: Collect the installers
@@ -131,9 +211,89 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Takes the engine out of the finished packages, as a person gets them, and has it look at a position.
+  try:
+    needs: build
+    # Also when a package this one does not need could not be built.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+          - os: macos-26
+            target: aarch64-apple-darwin
+            arch: arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    name: try (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      NETWORK: engine/kata1-b6c96-s175395328-d26788732.txt.gz
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidestone-${{ matrix.target }}
+          path: packages
+
+      - name: Without Homebrew, from the disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          for dir in /opt/homebrew /usr/local/Cellar /usr/local/opt /usr/local/bin /usr/local/lib; do
+            [ ! -d "$dir" ] || sudo mv "$dir" "$dir.away"
+          done
+          sw_vers; sysctl -n machdep.cpu.brand_string
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" packages/*.dmg
+          ditto "$RUNNER_TEMP/image/Sidestone.app" "$RUNNER_TEMP/Sidestone.app"
+          hdiutil detach "$RUNNER_TEMP/image"
+          app="$RUNNER_TEMP/Sidestone.app/Contents"
+          for program in sidestone sidestone-katago; do
+            [ "$(lipo -archs "$app/MacOS/$program")" = ${{ matrix.arch }} ] || { echo "::error::$program is not for ${{ matrix.arch }}."; exit 1; }
+          done
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Sidestone.app"
+          ls "$app/Resources"
+          scripts/check-engine.sh "$app/MacOS/sidestone-katago" "$app/Resources/$NETWORK"
+          "$app/MacOS/sidestone" --check-engine
+
+      - name: From the .deb, the .rpm and the .AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x packages/*.AppImage
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/packages/*.AppImage --appimage-extract >/dev/null)
+          image="$RUNNER_TEMP/squashfs-root"
+          scripts/check-engine.sh "$image/usr/bin/sidestone-katago" "$image/usr/lib/Sidestone/$NETWORK"
+          # Through its own start script, which sets the paths for its own libraries.
+          APPDIR="$image" "$image/AppRun" --check-engine
+
+          sudo apt-get update
+          sudo apt-get install -y ./packages/*.deb
+          scripts/check-engine.sh /usr/bin/sidestone-katago "/usr/lib/Sidestone/$NETWORK"
+          sidestone --check-engine
+
+          docker run --rm -v "$PWD:/work:ro" -e NETWORK registry.fedoraproject.org/fedora:latest bash -euc '
+            dnf install -y -q /work/packages/*.rpm
+            /work/scripts/check-engine.sh /usr/bin/sidestone-katago "/usr/lib/Sidestone/$NETWORK"
+            sidestone --check-engine'
+
   draft:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, try]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

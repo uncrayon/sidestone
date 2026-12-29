@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, errorText, pickFile } from "../../lib/backend";
 import { refreshEngine, saveSettings, set, toast, useStore } from "../../lib/store";
+import { noVerdicts } from "../../lib/engine";
 import type { EngineAsset, EngineStatus, Settings } from "../../lib/types";
 import { Icon } from "../Icon";
 import { installAsset, useDownloads } from "./downloads";
@@ -30,7 +31,7 @@ export function AssetRow({ asset: a }: { asset: EngineAsset }) {
     <DownloadRow title={a.name} text={<span title={a.terms}>{size ? a.text.replace(/\.$/, "") : a.text}{size}</span>} progress={downloads[a.id]} onRetry={install}>
       {a.installed ? (
         <>
-          <Status kind="ok">Installed</Status>
+          <Status kind="ok">{a.included ? "Included" : "Installed"}</Status>
           {a.available && <button type="button" className="go-btn go-btn-flat go-btn-icon go-btn-small" aria-label={`Remove ${a.name}`} title="Remove" onClick={() => setRemoving(true)}><Icon name="trash" /></button>}
         </>
       ) : a.available ? (
@@ -80,6 +81,7 @@ export function EnginePage({ settings: s, engine }: { settings: Settings; engine
   const others = programs.filter((a) => !main.includes(a));
   const installed = engine.assets.filter((a) => a.installed);
   const state = STATE[engine.state];
+  const without = noVerdicts(engine);
   const steps = visitSteps(s.engine.checkedVisits);
   const cores = Math.max(navigator.hardwareConcurrency || 4, s.engine.threads);
   return (
@@ -89,7 +91,7 @@ export function EnginePage({ settings: s, engine }: { settings: Settings; engine
         <div className="go-row">
           <span className="go-row-text">
             <b>{engine.version ? `KataGo ${engine.version.replace(/^v/, "")}` : "KataGo"}</b>
-            <small>{engine.message ?? (engine.state === "ready" ? [`${state.says}.`, backend && `${backend},`, plural(s.engine.threads, "thread")].filter(Boolean).join(" ") : state.says)}</small>
+            <small>{engine.message ?? (engine.state === "ready" ? [`${state.says}.`, backend && `${backend},`, `${plural(s.engine.threads, "thread")}${without ? "." : ""}`, without].filter(Boolean).join(" ") : state.says)}</small>
           </span>
           <Status kind={state.kind}>{state.name}</Status>
           {engine.state === "missing" ? <button type="button" className="go-btn go-btn-flat go-btn-small" onClick={() => void refreshEngine()}>Look again</button> : <button type="button" className="go-btn go-btn-flat go-btn-small" disabled={restarting || engine.state === "starting"} onClick={() => void restart()}>Restart</button>}

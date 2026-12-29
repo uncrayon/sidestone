@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, type KeyboardEvent } from "react";
 import { colorName, isLive, lead, type Shown } from "../lib/board";
+import { noVerdicts } from "../lib/engine";
 import { get, go, gotoMove, set, step, useStore } from "../lib/store";
 import type { GameView, MoveItem, Phase } from "../lib/types";
 import { Icon } from "./Icon";
@@ -103,6 +104,7 @@ function Score({ view }: { view: GameView }) {
 
 export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: Shown; quiet: boolean }) {
   const f = view.facts;
+  const without = useStore((s) => noVerdicts(s.engine));
   const at = f ? PHASES.findIndex(([id]) => id === f.phase) : -1;
   const areas = shown.opportunities ? (f?.opportunities ?? []) : [];
   const groups = quiet || (!isLive(view) && !shown.danger) ? [] : (f?.groups ?? []).filter((g) => g.status === "atari" || g.status === "weak").sort((a, b) => Number(b.color === view.you) - Number(a.color === view.you)).slice(0, 3);
@@ -111,6 +113,7 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
       <section className="go-section">
         <h2 className="go-group-label">Position</h2>
         <Score view={view} />
+        {without && <><p className="go-caption go-dim phase-text">{without}.</p><button type="button" className="go-btn go-btn-small" onClick={() => go({ name: "settings", section: "engine" })}>Get it</button></>}
       </section>
       {f && (
         <section className="go-section spaced">

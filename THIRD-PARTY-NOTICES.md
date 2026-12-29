@@ -3,14 +3,44 @@
 Sidestone itself is under the MIT license. See [LICENSE](LICENSE). This file lists the work of others that it uses, with
 their terms.
 
-## Downloaded when you ask for it
+## KataGo and its networks
 
-These files are not part of this repository or of the app. The app fetches them from the projects' own servers.
+By David J Wu and contributors. <https://github.com/lightvector/KataGo>
 
-### KataGo
+- **Inside the app** for macOS and for Linux on ARM: KataGo 1.19.0 and the quick network. Sidestone's own release builds that
+  KataGo from the unchanged source.
+- **Downloaded when you ask for it**: the official builds of KataGo for Windows and for Linux on x86-64, and the networks that
+  are not in the app. They come from the projects' own servers.
 
-By David J Wu and contributors. <https://github.com/lightvector/KataGo>. The official builds also hold other libraries.
-Their licences are in KataGo's repository, as its licence file says:
+v0.1.0 has no KataGo inside.
+
+### What is in the KataGo inside the app
+
+The full texts are in [src-tauri/licences/engine.txt](src-tauri/licences/engine.txt). That file comes with these apps as
+`katago-licences.txt`, and every app shows it under "About and licences".
+
+| Part | Licence | In the build for |
+| --- | --- | --- |
+| [KataGo](https://github.com/lightvector/KataGo) 1.19.0 | MIT | all |
+| sha2, by Aaron D. Gifford | BSD, 3 clauses | all |
+| [TCLAP](https://tclap.sourceforge.net) 1.2.5 | MIT | all |
+| [filesystem](https://github.com/gulrak/filesystem) 1.5.8 | MIT | all |
+| [JSON for Modern C++](https://github.com/nlohmann/json) 3.8.0 | MIT | all |
+| [katagocoreml](https://github.com/lightvector/KataGo/tree/v1.19.0/cpp/external/katagocoreml), by Chin-Chang Yang | BSD, 3 clauses | Apple silicon |
+| parts of Apple's [coremltools](https://github.com/apple/coremltools) | BSD, 3 clauses | Apple silicon |
+| [FP16](https://github.com/Maratyszcza/FP16) | MIT | Apple silicon |
+| [Abseil](https://abseil.io) 20260817.0 | Apache-2.0 | Apple silicon |
+| [Protocol Buffers](https://protobuf.dev) 37.1 | BSD, 3 clauses | Apple silicon |
+| utf8_range, part of Protocol Buffers | MIT | Apple silicon |
+| [Eigen](https://eigen.tuxfamily.org) 5.0.1 | MPL-2.0, some parts Apache-2.0, BSD or Minpack | Intel Macs, Linux on ARM |
+
+Eigen is used unchanged. Its source, as the MPL-2.0 asks us to tell you, is at
+<https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz>. The addresses and the hashes of all sources, and how
+they are put together, are in [scripts/build-katago.sh](scripts/build-katago.sh).
+
+### KataGo's licence
+
+The official builds hold more libraries than these. Their licences are in KataGo's repository, as its licence file says:
 
 ```text
 The code in this repository currently relies on several other libraries, parts of libraries,
@@ -56,9 +86,9 @@ personal repository, the license you receive to my code is from me, and not from
 present or past (including Facebook, during part of 2020-2023).
 ```
 
-### KataGo's networks
+### The licence of KataGo's networks
 
-The quick, the strong and the human network. From <https://katagotraining.org/network_license/>:
+It covers the quick, the strong and the human network. The quick one is inside the apps named above. From <https://katagotraining.org/network_license/>:
 
 ```text
 KataGo Neural Network License
@@ -79,6 +109,10 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Fetched when you ask for it
+
+These games are not part of the app. They come from the projects' own servers.
 
 ### Collections of professional games
 

@@ -36,6 +36,14 @@ An area on the board is a ring whose size goes with the board. Its centre is nev
 
 A review counts only moves that can get a verdict. After two passes KataGo sees a clean-up phase, so the passes that end a game are left out.
 
+## Where the engine comes from
+
+`crates/engine/src/assets.rs` takes the first it finds: the program chosen in the settings, one downloaded in the app, the one inside the app, one found on the computer. For the quick network the file inside the app comes before a downloaded one: they are the same.
+
+KataGo has no official download for macOS and for Linux on ARM. `scripts/build-katago.sh` builds it, and `src-tauri/tauri.engine.conf.json` puts it into the package. Only `release.yml` uses that file, so a development build has no engine inside and says what to install. The program is called `sidestone-katago` and lies beside `sidestone`; the network is in `engine/` among the app's resources. Both are listed with `included: true`: there, but not to download or to remove. The first start opens the welcome screen also when an engine is inside, because the strong network is still missing. Until it is there, no move gets a verdict and the interface says why.
+
+`sidestone --check-engine` tests all this without a window. The release runs it in every package that has an engine inside.
+
 ## The claim check
 
 `crates/core/src/check.rs` takes a text apart sentence by sentence. `check/text.rs` splits a sentence into its parts and says for each whether it speaks of the board now, of an earlier one or of one that is only imagined; `check/stones.rs` and `check/score.rs` test what the parts claim against the board and a `Proof`. `check/language.rs` tells by the common words whether a sentence is English. Put a number into the field of `Proof` that says what it is. `crates/core/tests/data/claims.txt` holds the sentences it must keep and remove: when a wording gets through, add it there first.

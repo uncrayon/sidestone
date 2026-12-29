@@ -108,7 +108,8 @@ export function start(): () => void {
     const [settings, game, engine] = await Promise.all([api.settingsGet(), api.gameCurrent(), api.engineStatus()]);
     set({ settings, engine });
     if (!state.game) receive(game);
-    if (!game && engine.state === "missing" && !localStorage.getItem("sidestone.welcomed")) set({ screen: { name: "firstRun" } });
+    // With an engine inside the app only the strong network is missing, and the coach needs that one too.
+    if (!game && (engine.state === "missing" || engine.checkedAvailable === false) && !localStorage.getItem("sidestone.welcomed")) set({ screen: { name: "firstRun" } });
   });
   void refreshProviders();
   // KataGo may have been installed in the meantime, in a terminal.

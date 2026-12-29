@@ -35,7 +35,7 @@ fn bench(name: &str, text: &str) -> Bench {
     for net in ["quick.bin.gz", "strong.bin.gz"] { std::fs::write(dir.join(net), "").unwrap(); }
     script(&dir, text);
     let settings = EngineSettings { path: Some(dir.join("katago")), quick_network: Some(dir.join("quick.bin.gz")), strong_network: Some(dir.join("strong.bin.gz")), ..Default::default() };
-    Bench { engine: Engine::new(&dir, settings), dir }
+    Bench { engine: Engine::new(&dir, Included::default(), settings), dir }
 }
 
 fn empty() -> Line { Line { size: 9, rules: Rules::Japanese, komi: 6.5, setup: vec![], moves: vec![], to_play: sidestone_core::types::Color::Black } }

@@ -31,7 +31,7 @@ async fn bench(name: &str, roles: &[Role]) -> Option<Bench> {
     let dir = std::env::temp_dir().join(format!("sidestone #{name} {}", std::process::id()));
     let net = |role, file| roles.contains(&role).then(|| nets.join(file));
     let settings = EngineSettings { path: Some(exe.into()), quick_network: net(Role::Quick, QUICK), strong_network: net(Role::Strong, STRONG), human_network: net(Role::Human, HUMAN), ..Default::default() };
-    Some(Bench { engine: Engine::new(&dir, settings), dir, _turn })
+    Some(Bench { engine: Engine::new(&dir, Included::default(), settings), dir, _turn })
 }
 
 /// OGS game 90391496, 4k against 1k, counted by both players as B+5.5 with a komi of 0.5.
@@ -206,7 +206,7 @@ async fn comes_back_after_a_crash_but_not_for_ever() {
 async fn helper_app() {
     let Some(dir) = std::env::var_os("SIDESTONE_HELPER_DIR") else { return };
     let net = PathBuf::from(std::env::var_os("SIDESTONE_NETS").unwrap()).join(QUICK);
-    let engine = Engine::new(&PathBuf::from(dir), EngineSettings { path: std::env::var_os("SIDESTONE_KATAGO").map(Into::into), quick_network: Some(net), ..Default::default() });
+    let engine = Engine::new(&PathBuf::from(dir), Included::default(), EngineSettings { path: std::env::var_os("SIDESTONE_KATAGO").map(Into::into), quick_network: Some(net), ..Default::default() });
     let _ = engine.analyse_with(&empty(19), Ask { depth: Depth::Quick, priority: Priority::Current, visits: Some(1_000_000) }, |_| {}).await;
 }
 
@@ -307,7 +307,7 @@ async fn installs_from_the_internet() {
     if std::env::var_os("SIDESTONE_DOWNLOADS").is_none() { return println!("skipped, set SIDESTONE_DOWNLOADS=1 to download about 48 MB"); }
     let _turn = TURN.lock().await;
     let dir = std::env::temp_dir().join(format!("sidestone install {}", std::process::id()));
-    let engine = Engine::new(&dir, EngineSettings::default());
+    let engine = Engine::new(&dir, Included::default(), EngineSettings::default());
     assert_eq!(engine.status().await.state, EngineState::Missing);
     let steps = Arc::new(Mutex::new(vec![]));
     // Stop the first try part way; the second one carries on.

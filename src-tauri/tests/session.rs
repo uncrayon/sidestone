@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 use sidestone_core::coach::{CoachMode, HintStep};
 use sidestone_core::types::{Color, Depth, Rules, Verdict};
+use sidestone_engine::Included;
 use sidestone_lib::session::{App, Emit, NewGame};
 use sidestone_lib::{AnswerStatus, GameView, ThreadEntry};
 use std::path::PathBuf;
@@ -23,10 +24,14 @@ struct Bench { app: Arc<App>, dir: PathBuf, events: Events, _turn: tokio::sync::
 impl Drop for Bench { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
 
 fn start(dir: &std::path::Path) -> (Arc<App>, Events) {
+    start_with(dir, Included::default())
+}
+
+fn start_with(dir: &std::path::Path, included: Included) -> (Arc<App>, Events) {
     let events = Arc::new(Mutex::new(vec![]));
     let log = events.clone();
     let emit: Emit = Box::new(move |name, payload| log.lock().unwrap().push((name.to_string(), payload)));
-    let app = App::new(&dir.join("config"), &dir.join("data"), emit);
+    let app = App::new(&dir.join("config"), &dir.join("data"), included, emit);
     tokio::spawn(app.clone().run());
     (app, events)
 }
@@ -344,4 +349,35 @@ async fn two_passes_end_the_game_and_it_is_counted() {
     assert!(v.thread.iter().any(|e| matches!(e, ThreadEntry::Note { note, .. } if note.title == "The game is over")));
     assert!(app.undo().is_err());
     app.close().await;
+}
+
+/// The first start of an app with KataGo inside: no settings, no downloads, no internet.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_engine_inside_the_app_draws_the_graph_and_judges_nothing() {
+    const QUICK: &str = "kata1-b6c96-s175395328-d26788732.txt.gz";
+    let (Some(exe), Some(nets)) = (std::env::var_os("SIDESTONE_KATAGO"), std::env::var_os("SIDESTONE_NETS").map(PathBuf::from)) else {
+        return println!("skipped, set SIDESTONE_KATAGO and SIDESTONE_NETS to run it");
+    };
+    let _turn = TURN.lock().await;
+    let dir = std::env::temp_dir().join(format!("sidestone session inside {}", std::process::id()));
+    std::fs::create_dir_all(dir.join("files/engine")).unwrap();
+    std::os::unix::fs::symlink(exe, dir.join("sidestone-katago")).unwrap();
+    std::fs::copy(nets.join(QUICK), dir.join("files/engine").join(QUICK)).unwrap();
+    let (app, events) = start_with(&dir, Included::find(&dir, &dir.join("files")));
+    let b = Bench { app, dir, events, _turn };
+
+    let status = b.app.engine.status().await;
+    assert!(status.assets.iter().filter(|a| a.included).map(|a| a.id.as_str()).eq(["engine-included", "network-quick"]), "{:?}", status.assets);
+    assert!(!status.checked_available && !status.human_available);
+    // An opponent of a rank needs a download, and it says which one.
+    let e = b.app.new_game(game(9, "12k")).await.err().unwrap();
+    assert!(e.contains("human-like network"), "{e}");
+    b.app.new_game(game(9, "max")).await.unwrap();
+    b.app.play("E5").unwrap();
+    let view = wait(&b.app, 60, "score, territory and a reply", |v| (v.line_length >= 2 && v.facts.as_ref()?.score.is_some() && v.line.iter().all(|m| m.score_after.is_some())).then(|| v.clone())).await;
+    let facts = view.facts.unwrap();
+    assert_eq!((facts.depth, view.analysis.unwrap().ownership.len()), (Some(Depth::Quick), 81));
+    assert!(view.line.iter().all(|m| m.verdict.is_none()), "the quick network judges no move");
+    b.app.close().await;
 }

@@ -1,5 +1,6 @@
 //! What Sidestone can install: official KataGo builds and networks, at fixed addresses with known
-//! sizes and hashes. Also finds a KataGo that is already on the computer.
+//! sizes and hashes. Also finds the KataGo that came inside the app, and one that is already on the
+//! computer.
 use crate::download::{self, Cancel, Remote};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,7 @@ pub struct Item {
     pub reason: Option<&'static str>,
 }
 
-/// What the interface lists. `recommended` and `terms` are extra to `EngineAsset` in types.ts.
+/// What the interface lists. `recommended`, `included` and `terms` are extra to `EngineAsset` in types.ts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineAsset {
@@ -45,6 +46,8 @@ pub struct EngineAsset {
     pub bytes: u64,
     pub installed: bool,
     pub available: bool,
+    /// It came inside the app: there is nothing to download and nothing to remove.
+    pub included: bool,
     pub reason: Option<String>,
     pub recommended: bool,
     pub terms: String,
@@ -52,7 +55,8 @@ pub struct EngineAsset {
 
 const KATAGO_TERMS: &str = "KataGo by David J Wu and contributors, MIT licence";
 const NETWORK_TERMS: &str = "KataGo network by David J Wu, KataGo Neural Network License (MIT terms)";
-const MAC_REASON: &str = "KataGo has no official download for macOS. Install it with Homebrew: run \"brew install katago\" in Terminal, then come back here.";
+/// Releases for these computers have KataGo inside. Only a development build gets here.
+const MAC_REASON: &str = "This copy of Sidestone came without KataGo, which has no official download for macOS. Install it with Homebrew: run \"brew install katago\" in Terminal, then come back here.";
 
 macro_rules! engine {
     ($id:literal, $name:literal, $text:literal, $file:literal, $size:literal, $sha:literal) => {
@@ -90,7 +94,7 @@ fn engines(os: &str, arch: &str) -> Vec<Item> {
             id: "engine-own", kind: Kind::Engine, role: Role::Engine, name: "KataGo", terms: KATAGO_TERMS, remote: None,
             text: "The Go engine that judges every move.",
             reason: Some(if os == "macos" { MAC_REASON } else {
-                "KataGo has no official download for this kind of computer. Install or build it yourself, then choose the program in the settings."
+                "This copy of Sidestone came without KataGo, which has no official download for this kind of computer. Install or build it yourself, then choose the program in the settings."
             }),
         }],
     }
@@ -171,13 +175,41 @@ pub struct Program {
     pub libs: Option<PathBuf>,
 }
 
+/// What came inside the app itself: KataGo and the quick network. A release has them where KataGo
+/// has no official download; a development build has neither.
+#[derive(Debug, Clone, Default)]
+pub struct Included { program: Option<PathBuf>, networks: Option<PathBuf> }
+
+/// Not "katago": on Linux it lies in /usr/bin, where that name belongs to KataGo's own package.
+const INCLUDED_EXE: &str = if cfg!(windows) { "sidestone-katago.exe" } else { "sidestone-katago" };
+
+impl Included {
+    /// `programs` is the folder with Sidestone's own program, `resources` the one with its files.
+    pub fn find(programs: &Path, resources: &Path) -> Self {
+        let program = programs.join(INCLUDED_EXE);
+        Included { program: program.is_file().then_some(program), networks: Some(resources.join("engine")) }
+    }
+}
+
 /// Installed things live under one folder of the app's data.
 #[derive(Debug, Clone)]
-pub struct Assets { dir: PathBuf, items: Vec<Item>, machine: Machine }
+pub struct Assets { dir: PathBuf, items: Vec<Item>, machine: Machine, included: Included }
 
 impl Assets {
-    pub fn new(app_data: &Path) -> Self {
-        Assets { dir: app_data.join("engine"), items: catalogue(std::env::consts::OS, std::env::consts::ARCH), machine: Machine::detect() }
+    pub fn new(app_data: &Path, included: Included) -> Self {
+        Self::for_computer(std::env::consts::OS, std::env::consts::ARCH, app_data, included)
+    }
+
+    fn for_computer(os: &str, arch: &str, app_data: &Path, included: Included) -> Self {
+        let mut items = catalogue(os, arch);
+        if included.program.is_some() {
+            items.retain(|i| i.id != "engine-own");
+            items.insert(0, Item {
+                id: "engine-included", kind: Kind::Engine, role: Role::Engine, name: "KataGo", terms: KATAGO_TERMS, remote: None, reason: None,
+                text: "The Go engine that judges every move. It came with Sidestone.",
+            });
+        }
+        Assets { dir: app_data.join("engine"), items, machine: Machine::detect(), included }
     }
 
     fn item(&self, id: &str) -> Result<&Item> {
@@ -193,16 +225,27 @@ impl Assets {
             .iter()
             .map(|i| EngineAsset {
                 id: i.id.into(), kind: i.kind, role: i.role, name: i.name.into(), text: i.text.into(), terms: i.terms.into(),
-                bytes: i.remote.as_ref().map_or(0, |r| r.size),
+                bytes: i.remote.as_ref().map(|r| r.size).or_else(|| std::fs::metadata(self.included(i)?).ok().map(|m| m.len())).unwrap_or(0),
                 installed: if i.id == "engine-own" { own } else { self.installed(i) },
-                available: i.remote.is_some(),
+                available: i.remote.is_some() && self.included(i).is_none(),
+                included: self.included(i).is_some(),
                 reason: i.reason.map(String::from).filter(|_| !own),
-                recommended: i.kind == Kind::Network || i.id == self.machine.best_engine() || i.id == "engine-own",
+                recommended: i.kind == Kind::Network || i.id == self.machine.best_engine() || i.remote.is_none(),
             })
             .collect()
     }
 
+    /// The file of an item that came inside the app.
+    fn included(&self, item: &Item) -> Option<PathBuf> {
+        match (&item.remote, item.kind) {
+            (Some(r), Kind::Network) => Some(self.included.networks.as_ref()?.join(r.file)).filter(|f| std::fs::metadata(f).is_ok_and(|m| m.len() == r.size)),
+            (None, Kind::Engine) if item.id == "engine-included" => self.included.program.clone(),
+            _ => None,
+        }
+    }
+
     fn installed(&self, item: &Item) -> bool {
+        if self.included(item).is_some() { return true; }
         match (&item.remote, item.kind) {
             (Some(r), Kind::Network) => std::fs::metadata(self.networks().join(r.file)).is_ok_and(|m| m.len() == r.size),
             (Some(_), Kind::Engine) => program_in(&self.programs().join(item.id)).is_some(),
@@ -210,13 +253,14 @@ impl Assets {
         }
     }
 
-    /// The downloaded network for a role.
+    /// The network for a role: the one inside the app, else the downloaded one.
     pub fn network(&self, role: Role) -> Option<PathBuf> {
         let item = self.items.iter().find(|i| i.role == role && i.kind == Kind::Network)?;
-        self.installed(item).then(|| self.networks().join(item.remote.as_ref().unwrap().file))
+        self.included(item).or_else(|| self.installed(item).then(|| self.networks().join(item.remote.as_ref().unwrap().file)))
     }
 
-    /// The program to use: the user's own choice, else the one installed last, else one already on the computer.
+    /// The program to use: the user's own choice, else the one installed last, else the one inside
+    /// the app, else one already on the computer.
     pub fn program(&self, chosen: Option<&Path>) -> Result<Program> {
         if let Some(path) = chosen {
             return if path.is_file() { Ok(Program { exe: path.into(), libs: None }) }
@@ -229,6 +273,7 @@ impl Assets {
             })
             .max_by_key(|(when, _)| *when);
         if let Some((_, program)) = newest { return Ok(program); }
+        if let Some(exe) = &self.included.program { return Ok(Program { exe: exe.clone(), libs: None }); }
         if let Some(exe) = on_this_computer() { return Ok(Program { exe, libs: None }); }
         let reason = self.items.iter().find_map(|i| i.reason).unwrap_or("The Go engine isn't installed yet. Install it in the settings.");
         Err(Error::Missing(reason.into()))
@@ -237,8 +282,8 @@ impl Assets {
     /// Downloads, checks and unpacks one item. `progress` gets the bytes so far.
     pub async fn install(&self, id: &str, cancel: &Cancel, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
         let item = self.item(id)?;
-        let Some(remote) = &item.remote else { return Err(Error::Missing(item.reason.unwrap_or("There is no download for this.").into())) };
         if self.installed(item) { return Ok(()); }
+        let Some(remote) = &item.remote else { return Err(Error::Missing(item.reason.unwrap_or("There is no download for this.").into())) };
         match item.kind {
             Kind::Network => download::fetch(remote, &self.networks(), cancel, progress).await.map(drop),
             Kind::Engine => {
@@ -259,6 +304,7 @@ impl Assets {
 
     pub fn remove(&self, id: &str) -> Result<()> {
         let item = self.item(id)?;
+        if self.included(item).is_some() { return Err(Error::Other("This is a part of Sidestone, so it can't be removed by itself.".into())); }
         let Some(remote) = &item.remote else { return Err(Error::Other("Sidestone didn't install this, so it can't remove it.".into())) };
         let gone = match item.kind {
             Kind::Network => download::remove(remote, &self.networks()),
@@ -365,6 +411,92 @@ mod tests {
             assert!(engines.iter().all(|i| i.remote.is_none() && i.reason.unwrap().contains("brew install katago")));
         }
         assert!(catalogue("linux", "aarch64")[0].remote.is_none());
+    }
+
+    const QUICK: &str = "kata1-b6c96-s175395328-d26788732.txt.gz";
+
+    /// Folders as a Mac app has them, with an engine and a quick network of the right size.
+    struct Mac(PathBuf);
+    impl Drop for Mac { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    impl Mac {
+        fn new(name: &str) -> Self {
+            let mac = Mac(std::env::temp_dir().join(format!("sidestone inside {name} {}", std::process::id())));
+            std::fs::create_dir_all(mac.0.join("MacOS")).unwrap();
+            std::fs::create_dir_all(mac.0.join("Resources/engine")).unwrap();
+            std::fs::write(mac.0.join("MacOS").join(INCLUDED_EXE), "program").unwrap();
+            std::fs::File::create(mac.network()).unwrap().set_len(4_967_720).unwrap();
+            mac
+        }
+        fn network(&self) -> PathBuf { self.0.join("Resources/engine").join(QUICK) }
+        fn assets(&self, os: &str, arch: &str) -> Assets {
+            Assets::for_computer(os, arch, &self.0.join("data"), Included::find(&self.0.join("MacOS"), &self.0.join("Resources")))
+        }
+    }
+
+    #[tokio::test]
+    async fn what_came_with_the_app_is_there_and_cannot_be_downloaded_or_removed() {
+        let mac = Mac::new("list");
+        for (os, arch) in [("macos", "aarch64"), ("macos", "x86_64"), ("linux", "aarch64")] {
+            let assets = mac.assets(os, arch);
+            let list = assets.list();
+            assert_eq!(list.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["engine-included", "network-quick", "network-strong", "network-human"]);
+            for (a, bytes) in list.iter().zip([7, 4_967_720]) {
+                assert_eq!((a.included, a.installed, a.available, a.reason.as_deref(), a.bytes), (true, true, false, None, bytes), "{}", a.id);
+                assets.install(&a.id, &Cancel::default(), |_| panic!("nothing to download")).await.unwrap();
+                assert!(assets.remove(&a.id).is_err());
+            }
+            for a in &list[2..] { assert_eq!((a.included, a.installed, a.available), (false, false, true), "{}", a.id); }
+            assert!(mac.network().is_file());
+            assert_eq!(assets.network(Role::Quick), Some(mac.network()));
+            assert_eq!(assets.network(Role::Strong), None);
+        }
+        // A network that is not whole is as good as none, and can be downloaded.
+        std::fs::write(mac.network(), "cut off").unwrap();
+        let quick = mac.assets("macos", "aarch64").list().remove(1);
+        assert_eq!((quick.included, quick.installed, quick.available), (false, false, true));
+    }
+
+    #[test]
+    fn a_choice_and_a_download_come_before_the_engine_in_the_app() {
+        let mac = Mac::new("order");
+        let inside = mac.0.join("MacOS").join(INCLUDED_EXE);
+        // Before anything found on the computer: the PATH of this test may well have a katago.
+        let assets = mac.assets("linux", "x86_64");
+        assert_eq!(assets.program(None).unwrap().exe, inside);
+        let own = mac.0.join("own");
+        std::fs::write(&own, "").unwrap();
+        assert_eq!(assets.program(Some(&own)).unwrap().exe, own);
+        let downloaded = mac.0.join("data/engine/programs/engine-cpu");
+        std::fs::create_dir_all(&downloaded).unwrap();
+        std::fs::write(downloaded.join(EXE), "").unwrap();
+        assert_eq!(assets.program(None).unwrap().exe, downloaded.join(EXE));
+        assets.remove("engine-cpu").unwrap();
+        assert_eq!(assets.program(None).unwrap().exe, inside);
+        // Where there are downloads they stay on offer.
+        assert!(assets.list().iter().any(|a| a.id == "engine-opencl" && a.available && !a.included));
+    }
+
+    #[test]
+    fn a_development_build_includes_nothing_and_says_what_to_do() {
+        let dir = std::env::temp_dir().join("sidestone with nothing inside");
+        for included in [Included::default(), Included::find(&dir, &dir)] {
+            let list = Assets::for_computer("macos", "aarch64", &dir, included).list();
+            assert_eq!(list[0].id, "engine-own");
+            assert!(list.iter().all(|a| !a.included));
+        }
+    }
+
+    /// The build script, the packaging and this file have to name the same things.
+    #[test]
+    fn the_packaging_puts_things_where_they_are_looked_for() {
+        let quick = networks().remove(0).remote.unwrap();
+        assert_eq!(quick.file, QUICK);
+        let script = include_str!("../../../scripts/build-katago.sh");
+        assert!(script.contains(&format!("NETWORK=\"{} {}\"", quick.url, quick.sha256)));
+        assert!(script.contains("$out/sidestone-katago-$target"));
+        let config: serde_json::Value = serde_json::from_str(include_str!("../../../src-tauri/tauri.engine.conf.json")).unwrap();
+        assert_eq!(config["bundle"]["externalBin"][0], "engine/sidestone-katago");
+        assert_eq!(config["bundle"]["resources"][format!("engine/{QUICK}")], format!("engine/{QUICK}"));
     }
 
     #[test]

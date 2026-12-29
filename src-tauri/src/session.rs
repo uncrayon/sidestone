@@ -12,7 +12,7 @@ use sidestone_ai::{Ai, AnswerEvent, Cancel, Question, RecentMove, Turn};
 use sidestone_core::coach::{CoachMode, Hint, HintStep, Review, better_move, hint};
 use sidestone_core::sgf::{NodeId, Tree};
 use sidestone_core::types::{Analysis, Color, Depth, GameInfo, MoveFacts, Note, Play, Rules, Source, SourceKind, Verdict};
-use sidestone_engine::{Action, Ask, Engine, EngineState, Error, Level, Priority, Role};
+use sidestone_engine::{Action, Ask, Engine, EngineState, Error, Included, Level, Priority, Role};
 use sidestone_library::{Library, Sidecar, ogs::Ogs};
 use std::collections::HashMap;
 use std::future::Future;
@@ -74,15 +74,15 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(config_dir: &Path, data_dir: &Path, emit: Emit) -> Arc<App> {
-        Self::with_ai(config_dir, data_dir, emit, Ai::new(config_dir.to_path_buf()))
+    pub fn new(config_dir: &Path, data_dir: &Path, included: Included, emit: Emit) -> Arc<App> {
+        Self::with_ai(config_dir, data_dir, included, emit, Ai::new(config_dir.to_path_buf()))
     }
 
-    pub fn with_ai(config_dir: &Path, data_dir: &Path, emit: Emit, ai: Ai) -> Arc<App> {
+    pub fn with_ai(config_dir: &Path, data_dir: &Path, included: Included, emit: Emit, ai: Ai) -> Arc<App> {
         let settings = Store::open(config_dir);
         Arc::new(App {
             emit,
-            engine: Engine::new(data_dir, settings.get().engine),
+            engine: Engine::new(data_dir, included, settings.get().engine),
             ai,
             settings,
             library: OnceCell::new(),

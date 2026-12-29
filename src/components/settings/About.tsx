@@ -6,6 +6,7 @@ import { Group, Row } from "./parts";
 const TEXTS = [
   { title: "Sidestone", says: "MIT licence", load: () => import("../../../LICENSE?raw") },
   { title: "Work of others", says: "KataGo and its networks, the game collections, fonts, icons and React", load: () => import("../../../THIRD-PARTY-NOTICES.md?raw") },
+  { title: "The engine inside the app", says: "KataGo and what it is made of, in the apps for Mac and for Linux on ARM", load: () => import("../../../src-tauri/licences/engine.txt?raw") },
   { title: "Rust packages", says: "Every package in the app, with its licence text", load: () => import("../../../src-tauri/licences/rust-packages.txt?raw") },
 ];
 

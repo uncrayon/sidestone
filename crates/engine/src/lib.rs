@@ -8,7 +8,7 @@ mod opponent;
 mod process;
 
 pub use analysis::{Ask, Judged, Priority, QUICK_VISITS, move_loss};
-pub use assets::{EngineAsset, Kind, Role};
+pub use assets::{EngineAsset, Included, Kind, Role};
 pub use host::{DownloadProgress, DownloadState, Engine, EngineSettings, EngineState, EngineStatus};
 pub use opponent::{Action, Choice, FinalScore, Level};
 
