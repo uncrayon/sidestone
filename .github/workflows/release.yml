@@ -274,17 +274,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x packages/*.AppImage
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/packages/*.AppImage --appimage-extract >/dev/null)
-          image="$RUNNER_TEMP/squashfs-root"
-          scripts/check-engine.sh "$image/usr/bin/sidestone-katago" "$image/usr/lib/Sidestone/$NETWORK"
-          # Through its own start script, which sets the paths for its own libraries.
-          APPDIR="$image" "$image/AppRun" --check-engine
-
           sudo apt-get update
           sudo apt-get install -y ./packages/*.deb
           scripts/check-engine.sh /usr/bin/sidestone-katago "/usr/lib/Sidestone/$NETWORK"
           sidestone --check-engine
+
+          chmod +x packages/*.AppImage
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/packages/*.AppImage --appimage-extract >/dev/null)
+          image="$RUNNER_TEMP/squashfs-root"
+          scripts/check-engine.sh "$image/usr/bin/sidestone-katago" "$image/usr/lib/Sidestone/$NETWORK"
+          # An AppImage expects the graphics libraries of a desktop. The .deb above brought them here.
+          # Through its own start script, which sets the paths for its own libraries.
+          APPDIR="$image" "$image/AppRun" --check-engine
 
           docker run --rm -v "$PWD:/work:ro" -e NETWORK registry.fedoraproject.org/fedora:latest bash -euc '
             dnf install -y -q /work/packages/*.rpm
