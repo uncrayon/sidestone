@@ -1,0 +1,92 @@
+# Feasibility test: a KataGo for Mac that needs nothing from Homebrew.
+name: Mac engine test
+on:
+  push:
+    branches: [mac-engine-test]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64 }
+          - { os: macos-15-intel, arch: x86_64 }
+    name: build ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools for the build only
+        run: |
+          for t in cmake ninja pkgconf; do command -v $t >/dev/null || brew install $t; done
+          cmake --version; xcodebuild -version; swiftc --version
+          git clone -q --depth 1 -b v1.19.0 https://github.com/lightvector/KataGo kata
+      - name: Static abseil and protobuf
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          get() { curl -fsSL "$1" -o "$3.tgz"; echo "$2  $3.tgz" | shasum -a 256 -c; mkdir "$3"; tar xzf "$3.tgz" -C "$3" --strip-components 1; }
+          get https://github.com/abseil/abseil-cpp/archive/refs/tags/20260817.0.tar.gz f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d absl
+          get https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protobuf-37.1.tar.gz 860ce50b453364b758cec7edd13d9adbb999e00eca5a535bc5bbe5c0d2e7cb61 pb
+          C="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=$PWD/deps -DCMAKE_PREFIX_PATH=$PWD/deps -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew"
+          cmake -S absl -B absl-b $C -DABSL_PROPAGATE_CXX_STD=ON -DABSL_BUILD_TESTING=OFF >/dev/null
+          cmake --build absl-b --target install >absl.log || { tail -40 absl.log; exit 1; }
+          cmake -S pb -B pb-b $C -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_ABSL_PROVIDER=package -Dprotobuf_LOCAL_DEPENDENCIES_ONLY=ON >/dev/null
+          cmake --build pb-b --target install >pb.log || { tail -40 pb.log; exit 1; }
+          sed -i '' 's/-Wl,-framework,/-framework /g' deps/lib/pkgconfig/*.pc
+      - name: KataGo (Metal)
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_LIBDIR="$PWD/deps/lib/pkgconfig"
+          cmake -S kata/cpp -B b -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BACKEND=METAL -DNO_GIT_REVISION=1 \
+            -DCMAKE_PREFIX_PATH="$PWD/deps" -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew -DPKG_CONFIG_ARGN=--static
+          cmake --build b 2>&1 | tail -40
+      - name: KataGo (processor)
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          brew install eigen
+          cmake -S kata/cpp -B b -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BACKEND=EIGEN -DUSE_AVX2=1 -DNO_GIT_REVISION=1 \
+            -DEIGEN3_INCLUDE_DIRS="$(brew --prefix eigen)/include/eigen3" -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
+          cmake --build b 2>&1 | tail -40
+      - name: What it needs
+        run: |
+          strip -x b/katago
+          codesign --force -s - -o runtime b/katago
+          ls -l b/katago; gzip -9 -c b/katago | wc -c
+          otool -L b/katago; otool -l b/katago | grep -A4 LC_BUILD_VERSION; otool -l b/katago | grep -A2 LC_RPATH || true
+          if otool -L b/katago | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/)'; then echo "::error::needs something that is not part of macOS"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: "katago-mac-${{ matrix.arch }}", path: b/katago }
+  run:
+    needs: build
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }
+          - { os: macos-26, arch: arm64 }
+          - { os: macos-15-intel, arch: x86_64 }
+    name: run on ${{ matrix.os }} without Homebrew
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: "katago-mac-${{ matrix.arch }}", path: k }
+      - run: bash bench/nets.sh
+      - name: Run it with Homebrew gone
+        run: |
+          set -euo pipefail
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          for d in /opt/homebrew /usr/local/Cellar /usr/local/opt; do [ ! -d $d ] || sudo mv $d $d.away; done
+          chmod +x k/katago; sw_vers; sysctl -n machdep.cpu.brand_string
+          k/katago version
+          /usr/bin/python3 bench/bench.py k/katago 1 nets/*b6c96* nets/*b10c128* nets/kata1-b18*
+          /usr/bin/python3 bench/bench.py k/katago 4 nets/*b6c96* nets/*b10c128* nets/kata1-b18*
