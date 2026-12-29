@@ -1,5 +1,7 @@
 mod check;
 mod commands;
+#[cfg(target_os = "linux")]
+mod drawing;
 mod game;
 mod host;
 pub mod session;
@@ -33,6 +35,9 @@ fn included(resources: tauri::Result<PathBuf>) -> Included {
 }
 
 pub fn run() {
+    // First of all: it may not run beside another thread.
+    #[cfg(target_os = "linux")]
+    drawing::choose();
     use commands::*;
     tauri::Builder::default()
         // Two programs on one library would write over each other's games. This plugin comes

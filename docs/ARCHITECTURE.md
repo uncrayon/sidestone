@@ -85,6 +85,14 @@ KataGo has no official download for macOS and for Linux on ARM. `scripts/build-k
 
 The whole path is tested without a window, with the real engine: set `SIDESTONE_KATAGO` and `SIDESTONE_NETS` and run `cargo test -p sidestone`. With `SIDESTONE_RECORDS` set to SGF files, `the_light_way_on_whole_records` checks them in both ways and prints the differences, the time and the visits.
 
+## Drawing the window
+
+Many small computers and virtual machines have no graphics card that WebKit can use, and then the processor draws every picture.
+
+- `src-tauri/src/drawing.rs` turns off WebKit's DMABUF renderer on Linux when no `/dev/dri/renderD*` opens, before any thread starts. A value the person set stays. The README says how.
+- Nothing may move all the time. The spinner makes two steps a second and stands still with reduced motion. Words beside it say what is going on.
+- An element whose size changes in small steps needs `contain`, or WebKit lays out the whole window for each step.
+
 ## Commands (Tauri `invoke`, camelCase arguments)
 
 Types are in `src/lib/types.ts`. Errors are strings a person can read.
