@@ -1,0 +1,39 @@
+# Temporary, for the branch metal-tune only: which settings suit our Metal engine at the visits the app asks.
+name: Metal settings
+on:
+  push:
+    branches: [metal-tune]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tune:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-aarch64-apple-darwin
+          path: engine
+          run-id: 52431033053
+          github-token: ${{ github.token }}
+      - name: Networks
+        run: |
+          set -euo pipefail
+          mkdir nets; cd nets
+          get() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | shasum -a 256 -c; }
+          K=https://media.katagotraining.org/uploaded/networks/models/kata1
+          get kata1-b6c96-s175395328-d26788732.txt.gz $K/kata1-b6c96-s175395328-d26788732.txt.gz 48d6754de3c4754f95bf6a5ca40957a49e5e915aaaeede133a17b9ccf8fa5fcb
+          get kata1-b18c384nbt-s9996604416-d4316597426.bin.gz $K/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz 9d7a6afed8ff5b74894727e156f04f0cd36060a24824892008fbb6e0cba51f1d
+          get b18c384nbt-humanv0.bin.gz https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz 637746e44f0efe00ad1245a50aa9bbf0716efe364c43965ead97bd6835d84ab5
+      - name: Measure
+        run: |
+          ls -l engine; chmod 755 engine/sidestone-katago-*
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          engine/sidestone-katago-* version
+          python3 bench/tune.py "$PWD"/engine/sidestone-katago-* nets/kata1-b6c96* nets/kata1-b18* nets/b18c384nbt-human*
