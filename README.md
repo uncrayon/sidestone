@@ -129,6 +129,7 @@ Download the file for your computer from [Releases](https://github.com/uncrayon/
 
 - **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. With v0.1.0, also run
   `brew install katago`. From the next release on KataGo is inside, and the app needs macOS 13 or newer.
+  Do not take `x64` for Apple silicon: before macOS 15 the KataGo inside it can't run there.
 - **Windows**: the `-setup.exe`. Windows may say that it protected your PC, because the app is not signed there yet. Choose
   "More info", then "Run anyway".
 - **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`. From the next release on there are also packages

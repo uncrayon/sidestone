@@ -11,7 +11,7 @@ pub use sidestone_ai::tool_server_main;
 
 use session::App;
 use sidestone_engine::Included;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{Emitter, Manager, RunEvent};
 
@@ -21,10 +21,15 @@ fn context() -> tauri::Context {
 }
 
 /// The engine that came inside the app, if this build has one. It lies beside this program, and its
-/// network with the app's other files.
-fn included(resources: &Path) -> Included {
-    let programs = tauri::utils::platform::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
-    programs.map_or_else(Included::default, |dir| Included::find(&dir, resources))
+/// network with the app's other files. The app also starts without either folder: a development
+/// build on a Mac can have no Resources, and Tauri doesn't say where a program is that was started
+/// through a symbolic link.
+fn included(resources: tauri::Result<PathBuf>) -> Included {
+    let exe = tauri::utils::platform::current_exe().ok();
+    match (exe.as_deref().and_then(Path::parent), resources) {
+        (Some(programs), Ok(resources)) => Included::find(programs, &resources),
+        _ => Included::default(),
+    }
 }
 
 pub fn run() {
@@ -45,7 +50,7 @@ pub fn run() {
             let emit = Box::new(move |event: &str, payload| {
                 let _ = window.emit(event, payload);
             });
-            let app = App::new(&handle.path().app_config_dir()?, &handle.path().app_data_dir()?, included(&handle.path().resource_dir()?), emit);
+            let app = App::new(&handle.path().app_config_dir()?, &handle.path().app_data_dir()?, included(handle.path().resource_dir()), emit);
             handle.manage(app.clone());
             tauri::async_runtime::spawn(app.run());
             Ok(())
@@ -65,4 +70,15 @@ pub fn run() {
                 let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(Duration::from_secs(5), app.close()).await });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_resource_folder_only_means_that_no_engine_is_inside() {
+        let none = included(Err(tauri::Error::UnknownPath));
+        assert_eq!(format!("{none:?}"), format!("{:?}", Included::default()));
+    }
 }

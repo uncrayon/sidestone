@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { rankText } from "../lib/board";
+import { maxName, opponentSays } from "../lib/engine";
 import { newGame, useStore } from "../lib/store";
 import type { CoachMode, NewGame as Options, Rules, Settings } from "../lib/types";
 import { Dialog } from "./Dialog";
@@ -31,7 +32,7 @@ const Row = ({ title, text, children }: { title: string; text?: string; children
 export function NewGame({ settings, onClose }: { settings: Settings; onClose: () => void }) {
   const engine = useStore((s) => s.engine);
   const [busy, setBusy] = useState(false);
-  // Without the human-like network only full strength can start.
+  // Without the human-like network only the engine as itself can start.
   const [o, setO] = useState<Omit<Options, "komi">>({ size: 19, you: "black", opponentRank: engine?.humanAvailable === false ? "max" : opponentFor(settings.level), handicap: 0, rules: "japanese", coach: settings.coach });
   const change = (patch: Partial<typeof o>) => setO((old) => ({ ...old, ...patch }));
   const komi = komiFor(o.rules, o.handicap);
@@ -48,10 +49,10 @@ export function NewGame({ settings, onClose }: { settings: Settings; onClose: ()
         <p className="go-dim dialog-intro">Your level is set to {rankText(settings.level)}. You can change it in Settings.</p>
         <div className="go-list">
           <Row title="Board"><Seg label="Board" value={o.size} options={[[9, "9×9"], [13, "13×13"], [19, "19×19"]]} onPick={(size) => change({ size, handicap: size === 9 ? Math.min(5, o.handicap) : o.handicap })} /></Row>
-          <Row title="Opponent" text={o.opponentRank === "max" ? `The engine at full strength${engine?.humanAvailable === false ? ". For a rank, get the human-like network in Settings" : ""}` : engine?.humanAvailable === false ? "For play at this rank, get the human-like network in Settings" : "Plays like people of this rank do, mistakes included"}>
+          <Row title="Opponent" text={opponentSays(o.opponentRank, engine)}>
             <select className="go-select" aria-label="Opponent" value={o.opponentRank} onChange={(e) => change({ opponentRank: e.target.value })}>
               {RANKS.map((r) => <option key={r} value={r}>{rankText(r)}</option>)}
-              <option value="max">Full strength</option>
+              <option value="max">{maxName(engine)}</option>
             </select>
           </Row>
           <Row title="You play"><Seg label="You play" value={o.you} options={[["black", "Black"], ["white", "White"], ["random", "Random"]]} onPick={(you) => change({ you })} /></Row>

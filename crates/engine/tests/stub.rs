@@ -57,6 +57,15 @@ async fn an_engine_that_does_not_start_is_not_called_ready() {
     assert_eq!((s.state, s.version.as_deref()), (EngineState::Ready, Some("1.19.0")));
 }
 
+/// A program built for a newer processor is ended by the system and writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn says_so_when_the_processor_is_too_old() {
+    let b = bench("illegal", "#!/bin/sh\nkill -ILL $$\n");
+    let s = b.engine.status().await;
+    assert_eq!(s.state, EngineState::Failed);
+    assert!(s.message.as_ref().unwrap().contains("Your processor is too old"), "{:?}", s.message);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_strong_network_that_fails_leaves_the_move_to_the_quick_one() {
     let b = bench("half", HALF);

@@ -12,7 +12,8 @@ target=${1:?name a target, such as aarch64-apple-darwin}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=${KATAGO_WORK:-$root/target/katago}/$target
 out=$root/src-tauri/engine
-# The oldest macOS that KataGo's Metal code supports. Every Mac that runs it also has AVX2.
+# The oldest macOS that KataGo's Metal code supports. Every Intel Mac that runs it has AVX2.
+# Rosetta has it only since macOS 15: assets.rs leaves this engine out where it is missing.
 export MACOSX_DEPLOYMENT_TARGET=13.0
 
 # Every source is named by its address and its SHA-256: a file that changed on the server stops the build.

@@ -57,6 +57,8 @@ const KATAGO_TERMS: &str = "KataGo by David J Wu and contributors, MIT licence";
 const NETWORK_TERMS: &str = "KataGo network by David J Wu, KataGo Neural Network License (MIT terms)";
 /// Releases for these computers have KataGo inside. Only a development build gets here.
 const MAC_REASON: &str = "This copy of Sidestone came without KataGo, which has no official download for macOS. Install it with Homebrew: run \"brew install katago\" in Terminal, then come back here.";
+/// Our engine for Intel Macs needs AVX2. Every Intel Mac with macOS 13 has it, but Rosetta on Apple silicon has it only since macOS 15.
+const NO_AVX2_REASON: &str = "This is the Sidestone for Intel Macs, and the KataGo inside it can't run on this Mac. With Apple silicon (M1 and later), download the Sidestone whose name has \"aarch64\" in it. Or install KataGo with Homebrew: run \"brew install katago\" in Terminal, then come back here.";
 
 macro_rules! engine {
     ($id:literal, $name:literal, $text:literal, $file:literal, $size:literal, $sha:literal) => {
@@ -197,11 +199,15 @@ pub struct Assets { dir: PathBuf, items: Vec<Item>, machine: Machine, included: 
 
 impl Assets {
     pub fn new(app_data: &Path, included: Included) -> Self {
-        Self::for_computer(std::env::consts::OS, std::env::consts::ARCH, app_data, included)
+        Self::for_computer(std::env::consts::OS, std::env::consts::ARCH, Machine::detect(), app_data, included)
     }
 
-    fn for_computer(os: &str, arch: &str, app_data: &Path, included: Included) -> Self {
+    fn for_computer(os: &str, arch: &str, machine: Machine, app_data: &Path, mut included: Included) -> Self {
         let mut items = catalogue(os, arch);
+        // Left out rather than tried: it would hide a KataGo on this computer that does work.
+        if (os, arch) == ("macos", "x86_64") && !machine.avx2 && included.program.take().is_some() {
+            for i in items.iter_mut().filter(|i| i.id == "engine-own") { i.reason = Some(NO_AVX2_REASON); }
+        }
         if included.program.is_some() {
             items.retain(|i| i.id != "engine-own");
             items.insert(0, Item {
@@ -209,7 +215,16 @@ impl Assets {
                 text: "The Go engine that judges every move. It came with Sidestone.",
             });
         }
-        Assets { dir: app_data.join("engine"), items, machine: Machine::detect(), included }
+        Assets { dir: app_data.join("engine"), items, machine, included }
+    }
+
+    /// Deletes a downloaded network that now also comes inside the app: an update leaves it behind,
+    /// and nothing would use it or show it again.
+    pub fn tidy(&self) {
+        for item in self.items.iter().filter(|i| i.kind == Kind::Network && self.included(i).is_some()) {
+            // A file that can't be deleted does no harm, and the next start tries again.
+            if let Some(remote) = &item.remote { let _ = download::remove(remote, &self.networks()); }
+        }
     }
 
     fn item(&self, id: &str) -> Result<&Item> {
@@ -393,7 +408,10 @@ pub async fn probe(program: &Program) -> Result<About> {
         .map_err(|e| Error::Failed(format!("The engine doesn't start on this computer: {e}")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     About::parse(&text).ok_or_else(|| {
-        let why = String::from_utf8_lossy(&out.stderr);
+        let mut why = String::from_utf8_lossy(&out.stderr).into_owned();
+        // A shell writes this line, but we start the program without one.
+        #[cfg(unix)]
+        if std::os::unix::process::ExitStatusExt::signal(&out.status) == Some(4) { why.push_str("\nIllegal instruction"); }
         Error::Failed(format!("This KataGo doesn't start on this computer. {}", crate::process::explain(&why)))
     })
 }
@@ -429,7 +447,10 @@ mod tests {
         }
         fn network(&self) -> PathBuf { self.0.join("Resources/engine").join(QUICK) }
         fn assets(&self, os: &str, arch: &str) -> Assets {
-            Assets::for_computer(os, arch, &self.0.join("data"), Included::find(&self.0.join("MacOS"), &self.0.join("Resources")))
+            self.assets_on(os, arch, true)
+        }
+        fn assets_on(&self, os: &str, arch: &str, avx2: bool) -> Assets {
+            Assets::for_computer(os, arch, Machine { gpu: false, avx2 }, &self.0.join("data"), Included::find(&self.0.join("MacOS"), &self.0.join("Resources")))
         }
     }
 
@@ -476,11 +497,48 @@ mod tests {
         assert!(assets.list().iter().any(|a| a.id == "engine-opencl" && a.available && !a.included));
     }
 
+    /// The Intel app on Apple silicon with macOS 13 or 14, where Rosetta has no AVX2.
+    #[test]
+    fn an_intel_engine_that_cannot_run_does_not_stand_in_the_way() {
+        let mac = Mac::new("rosetta");
+        let inside = mac.0.join("MacOS").join(INCLUDED_EXE);
+        let assets = mac.assets_on("macos", "x86_64", false);
+        let list = assets.list();
+        assert_eq!((list[0].id.as_str(), list[0].included), ("engine-own", false));
+        assert!(list[1].included, "the network runs with any KataGo");
+        // The computer of this test may have a KataGo of its own, and then that one is taken.
+        match assets.program(None) {
+            Ok(p) => assert_ne!(p.exe, inside),
+            Err(e) => assert!(e.to_string().contains("aarch64"), "{e}"),
+        }
+        assert!(assets.items[0].reason.unwrap().contains("aarch64"));
+        for (os, arch) in [("macos", "aarch64"), ("linux", "x86_64"), ("linux", "aarch64")] {
+            assert_eq!(mac.assets_on(os, arch, false).program(None).unwrap().exe, inside, "{os} {arch}");
+        }
+    }
+
+    #[test]
+    fn a_network_from_before_the_update_is_cleared_away() {
+        let mac = Mac::new("tidy");
+        let assets = mac.assets("macos", "aarch64");
+        let networks = mac.0.join("data/engine/networks");
+        let strong = networks.join(assets.item("network-strong").unwrap().remote.as_ref().unwrap().file);
+        std::fs::create_dir_all(&networks).unwrap();
+        for file in [&networks.join(QUICK), &strong] { std::fs::write(file, "").unwrap(); }
+        assets.tidy();
+        assert!(!networks.join(QUICK).exists() && strong.exists() && mac.network().exists());
+        // The only copy stays.
+        std::fs::remove_file(mac.network()).unwrap();
+        std::fs::write(networks.join(QUICK), "").unwrap();
+        assets.tidy();
+        assert!(networks.join(QUICK).exists());
+    }
+
     #[test]
     fn a_development_build_includes_nothing_and_says_what_to_do() {
         let dir = std::env::temp_dir().join("sidestone with nothing inside");
         for included in [Included::default(), Included::find(&dir, &dir)] {
-            let list = Assets::for_computer("macos", "aarch64", &dir, included).list();
+            let list = Assets::for_computer("macos", "aarch64", Machine::detect(), &dir, included).list();
             assert_eq!(list[0].id, "engine-own");
             assert!(list.iter().all(|a| !a.included));
         }

@@ -121,6 +121,8 @@ impl Engine {
     /// Nothing starts until the first question. `app_data` is the app's own folder for its data.
     pub fn new(app_data: &Path, included: Included, settings: EngineSettings) -> Self {
         let assets = Assets::new(app_data, included);
+        // Unless the person chose a file, which may be that very one.
+        if settings.quick_network.is_none() { assets.tidy(); }
         let blank = EngineStatus { state: EngineState::Missing, version: None, backend: None, message: None, assets: vec![], checked_available: false, human_available: false };
         let inner = Inner {
             data: app_data.to_path_buf(), assets, settings: Mutex::new(settings), about: Mutex::default(), publishing: Mutex::default(), seats: Default::default(),

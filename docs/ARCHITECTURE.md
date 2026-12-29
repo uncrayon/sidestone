@@ -28,7 +28,7 @@ Measured facts and traps, which reviewers must check the code against: [ENGINE-N
 
 `Quick`: small network (b6c96), about 16 visits, for the graph and territory at once. `Checked`: strong network (b18c384nbt), 40 visits by default, for the current position, its parent, and then the rest of the game in the background. A new position outranks background work, and background work is cancelled when it is no longer wanted.
 
-A loss of less than 1.5 times the mistake limit is within the noise of 40 visits, and a loss up to the blunder limit is often a larger one seen too small. Both sides of such a move get a second look with four times the visits before the word "mistake" is used. Analyses with different visits or by different networks are never compared: after the strong network is changed, the game is checked again, and a verdict stays until the new one is there. When only the strong or the human-like network fails, the engine stays ready and its status says what cannot be done. Without the strong network the opponent at full strength plays with the quick one. A program that is there but does not run gives the state `failed`, not `missing`.
+A loss of less than 1.5 times the mistake limit is within the noise of 40 visits, and a loss up to the blunder limit is often a larger one seen too small. Both sides of such a move get a second look with four times the visits before the word "mistake" is used. Analyses with different visits or by different networks are never compared: after the strong network is changed, the game is checked again, and a verdict stays until the new one is there. When only the strong or the human-like network fails, the engine stays ready and its status says what cannot be done. Without the strong network the opponent at full strength plays with the quick one, and the interface then calls it "Quick network". A program that is there but does not run gives the state `failed`, not `missing`.
 
 In a record the move after the one on the board is checked next, because a replay goes there. The replay waits for a check for up to 12 seconds and says so.
 
@@ -38,7 +38,7 @@ A review counts only moves that can get a verdict. After two passes KataGo sees 
 
 ## Where the engine comes from
 
-`crates/engine/src/assets.rs` takes the first it finds: the program chosen in the settings, one downloaded in the app, the one inside the app, one found on the computer. For the quick network the file inside the app comes before a downloaded one: they are the same.
+`crates/engine/src/assets.rs` takes the first it finds: the program chosen in the settings, one downloaded in the app, the one inside the app, one found on the computer. For the quick network the file inside the app comes before a downloaded one: they are the same, so a copy that was downloaded before an update is deleted at the start.
 
 KataGo has no official download for macOS and for Linux on ARM. `scripts/build-katago.sh` builds it, and `src-tauri/tauri.engine.conf.json` puts it into the package. Only `release.yml` uses that file, so a development build has no engine inside and says what to install. The program is called `sidestone-katago` and lies beside `sidestone`; the network is in `engine/` among the app's resources. Both are listed with `included: true`: there, but not to download or to remove. The first start opens the welcome screen also when an engine is inside, because the strong network is still missing. Until it is there, no move gets a verdict and the interface says why.
 

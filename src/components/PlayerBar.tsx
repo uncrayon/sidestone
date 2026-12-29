@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isLive, rankText } from "../lib/board";
+import { opponentName } from "../lib/engine";
 import { FAR, hint, mainLine, play, retryOpponent, set, step, undo, useStore } from "../lib/store";
 import type { Color, GameView } from "../lib/types";
 import { Icon } from "./Icon";
@@ -14,6 +15,7 @@ export function PlayerBar({ view, color, children }: { view: GameView; color: Co
   const { info } = view;
   const name = color === "black" ? info.black : info.white;
   const rank = color === "black" ? info.blackRank : info.whiteRank;
+  const opponent = useStore((s) => opponentName(view.opponent, s.engine));
   const theirs = view.kind === "play" && view.you !== null && color !== view.you;
   const turn = !view.ended && view.toPlay === color;
   const captured = <span className="go-caption go-dim go-num captured">{view.captures[color]} captured</span>;
@@ -21,7 +23,7 @@ export function PlayerBar({ view, color, children }: { view: GameView; color: Co
     <div className="go-player" data-turn={turn}>
       <i className={`go-stone go-stone-${color === "black" ? "b" : "w"} big`} title={color === "black" ? "Black" : "White"} />
       <b className="go-ellipsis">{name || (color === "black" ? "Black" : "White")}</b>
-      <span className="go-dim go-ellipsis">{(theirs && view.opponent) || rankText(rank)}</span>
+      <span className="go-dim go-ellipsis">{(theirs && opponent) || rankText(rank)}</span>
 
       <span className="go-turn">{theirs && view.thinking ? "Thinking" : "To play"}</span>
       {children ? <>{captured}<span className="go-spacer" />{children}</> : <><span className="go-spacer" />{captured}</>}

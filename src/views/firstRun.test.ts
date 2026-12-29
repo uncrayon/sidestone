@@ -4,7 +4,7 @@ import type { EngineAsset, EngineStatus } from "../lib/types";
 vi.mock("../lib/backend", () => ({ api: {}, errorText: String, on: () => () => {}, pickFile: async () => null }));
 const { engineDone, recommended } = await import("./FirstRun");
 const { AssetRow } = await import("../components/settings/EnginePage");
-const { noVerdicts } = await import("../lib/engine");
+const { maxName, noVerdicts, opponentName, opponentSays } = await import("../lib/engine");
 
 const asset = (id: string, more: Partial<EngineAsset>): EngineAsset => ({
   id, kind: id.startsWith("engine") ? "engine" : "network", role: "engine", name: id, text: "Text.", bytes: 5_000_000, installed: false, available: true, reason: null, recommended: true, ...more,
@@ -33,4 +33,14 @@ it("says that no move is judged without the strong network", () => {
   expect(noVerdicts(status)).toContain("strong network");
   expect(noVerdicts({ ...status, checkedAvailable: true })).toBeNull();
   expect(noVerdicts({ ...status, state: "missing" })).toBeNull();
+});
+
+it("does not call the quick network full strength", () => {
+  const status = { state: "ready", checkedAvailable: false, humanAvailable: false } as EngineStatus;
+  expect(maxName(status)).toBe("Quick network");
+  expect(opponentSays("max", status)).toContain("For full strength or a rank, get the other networks");
+  expect(opponentName("full strength", status)).toBe("quick network");
+  expect(opponentName("plays like 10 kyu", status)).toBe("plays like 10 kyu");
+  const strong = { ...status, checkedAvailable: true, humanAvailable: true };
+  expect([maxName(strong), opponentSays("max", strong), opponentName("full strength", strong)]).toEqual(["Full strength", "The engine at full strength", "full strength"]);
 });

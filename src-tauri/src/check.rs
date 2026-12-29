@@ -24,7 +24,7 @@ async fn check() -> Result<(), String> {
     let resources = resource_dir(crate::context().package_info(), &Env::default()).map_err(|e| e.to_string())?;
     // A folder of its own: what the person installed or chose must not stand in for what is inside.
     let data = std::env::temp_dir().join(format!("sidestone check {}", std::process::id()));
-    let engine = Engine::new(&data, crate::included(&resources), EngineSettings::default());
+    let engine = Engine::new(&data, crate::included(Ok(resources)), EngineSettings::default());
     let result = look(&engine).await;
     engine.restart().await;
     let _ = std::fs::remove_dir_all(data);

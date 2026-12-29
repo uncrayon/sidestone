@@ -299,6 +299,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          # Not the engine-* files: they are inside the apps, where the licence texts are too.
+          pattern: sidestone-*
           path: out
           merge-multiple: true
       - name: Make the draft release
