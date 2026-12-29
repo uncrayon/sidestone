@@ -36,9 +36,10 @@ The setting "How moves are checked" is automatic, thorough or light. Thorough is
 
 1. Every position gets a `First` look with 4 visits, several side by side. The first task for the background is always this one; `game.rs` hands out one position to each of the helpers in `session.rs`.
 2. A move that lost 3 points or more there is in doubt, however large the loss is. The limit is half the person's limit for a mistake and never above 3. It gets no verdict, and the interface says "Checking".
-3. When all first looks are back, both sides of each move in doubt get the normal check. Only that one gives the verdict.
+3. When all first looks are back, both sides of each move in doubt get the normal check. Only that one can say mistake or blunder.
+4. Last of all, moves near the limit get the second look with four times the visits, as in the thorough way. So the light way only leaves out checks of moves that a first look has cleared.
 
-The position on the board always gets the normal check at once, and the background stops for it. A note about the move on the board waits for that check. There is no third look with four times the visits in light: see [ENGINE-NOTES.md](ENGINE-NOTES.md) for what this costs. One that was made earlier still counts.
+The position on the board always gets the normal check at once, and the background stops for it. A note about the move on the board waits for that check.
 
 `Game::sides` picks the pair of analyses a verdict rests on: two second looks, else two checks, else, only in light, two first looks. It never mixes them. When the way changes, `Game::check_lightly` judges every move again: what rested on checks stays, what rested on first looks goes. First looks are saved in the notes of a game as `firstLooks`.
 

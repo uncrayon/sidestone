@@ -410,7 +410,7 @@ async fn the_light_way_finds_the_same_large_mistakes_with_less_work() {
     // Moves on the first line in the opening of a small board: Black's 5th and White's 10th.
     let sgf = "(;GM[1]SZ[9]KM[6.5];B[ee];W[gc];B[gd];W[fc];B[aa];W[hd];B[he];W[hc];B[cc];W[ia];B[cg];W[gg];B[fg];W[gf];B[ge];W[fh])";
     let Some((_, same, less)) = compare_ways("light", sgf).await else { return };
-    assert!(same >= 2 && less > 1.5, "{same} {less}");
+    assert!(same >= 2 && less > 1.1, "{same} {less}");
 }
 
 /// For whole games of your own: SIDESTONE_RECORDS names SGF files, separated as in PATH.

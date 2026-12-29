@@ -138,7 +138,7 @@ pub struct Notebook {
     pub second_looks: Vec<(NodeId, Value)>,
     /// The short looks of the light way.
     pub first_looks: Vec<(NodeId, Value)>,
-    /// Moves that first looks could not settle, and a check has still to.
+    /// Moves of the light way that a longer look has still to settle.
     pub doubts: u32,
 }
 
@@ -526,8 +526,8 @@ impl Game {
     fn next_look(&self, id: NodeId) -> Option<(NodeId, Option<u32>)> {
         self.nodes.get(&id).filter(|n| n.doubt)?;
         let sides = [self.before(id)?, id];
-        if self.light {
-            return sides.into_iter().find(|&n| self.lacks(n, Depth::Checked)).map(|n| (n, None));
+        if self.light && let Some(n) = sides.into_iter().find(|&n| self.lacks(n, Depth::Checked)) {
+            return Some((n, None));
         }
         let has = |n: &NodeId| self.nodes.get(n).and_then(|n| n.deep.as_ref()).is_some_and(|a| self.network.as_ref().is_none_or(|n| *n == a.network));
         // Two long looks by two networks are not a pair either.
@@ -707,6 +707,9 @@ impl Game {
             // saves this one when a first look already found the move to be fine.
             wanted.extend(self.next_moves(here).first().copied().filter(|n| !self.light || self.nodes.get(n).is_none_or(|n| n.facts.is_none())).map(first));
         }
+        if self.light {
+            wanted.sort_by_key(|(_, visits)| visits.is_some());
+        }
         let quick = able.quick.then(|| [here, self.main_end].into_iter().find(|&n| (n == here || self.live()) && self.lacks(n, Depth::Quick))).flatten();
         if let Some(n) = quick {
             return self.job(n, Depth::Quick, None);
@@ -762,7 +765,11 @@ impl Game {
         } else if let Some(n) = find(self, Depth::Checked) {
             return self.job(n, Depth::Checked, None);
         }
-        let (node, visits) = order.iter().find_map(|&n| self.next_look(n)).filter(|(n, _)| Some(*n) != self.busy)?;
+        let looks = || order.iter().filter_map(|&n| self.next_look(n));
+        // A second look near the limit takes as long as eight checks. The light way keeps these for
+        // the end, so that all the other moves are settled soon.
+        let next = looks().find(|(_, visits)| self.light && visits.is_none()).or_else(|| looks().next());
+        let (node, visits) = next.filter(|(n, _)| Some(*n) != self.busy)?;
         self.job(node, Depth::Checked, visits)
     }
 
@@ -895,9 +902,7 @@ impl Game {
             let doubt = found.verdict.is_none() && sides.is_some_and(|s| !s.second);
             return Some((found, doubt));
         }
-        // Not the light way: a longer look at both sides costs as much as eight checks, and it changed
-        // two of 411 moves, one of them a mistake that was none.
-        let close = !self.light && found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < (self.thresholds.mistake * CLOSE).max(self.thresholds.blunder));
+        let close = found.verdict >= Some(Verdict::Mistake) && found.loss.is_some_and(|l| l < (self.thresholds.mistake * CLOSE).max(self.thresholds.blunder));
         if close && sides.as_ref().is_some_and(|s| !s.second) { Some((facts(None), true)) } else { Some((found, false)) }
     }
 
@@ -1193,7 +1198,7 @@ impl Game {
             loss: node.facts.as_ref().and_then(|f| f.loss),
             score_after: self.best(id).map(|a| a.score),
             key: node.facts.as_ref().map_or(taken >= KEY_CAPTURE, |f| is_key_move(f)),
-            checking: node.doubt && node.facts.is_none(),
+            checking: self.light && node.doubt && node.facts.is_none(),
         })
     }
 
@@ -1599,12 +1604,12 @@ mod tests {
         assert_eq!(g.entries.len(), 2);
     }
 
-    /// Answers every question of the background, `score` for the first looks and `checks` for the longer ones.
-    fn work_through(g: &mut Game, score: &dyn Fn(NodeId) -> f64, checks: &dyn Fn(NodeId) -> f64) -> (Vec<NodeId>, Vec<NodeId>) {
-        let (mut short, mut long) = (vec![], vec![]);
+    /// Answers every question of the background, `score` for the first looks and `checks` for the
+    /// longer ones. Returns the positions of the first looks, the checks and the second looks.
+    fn work_through(g: &mut Game, score: &dyn Fn(NodeId) -> f64, checks: &dyn Fn(NodeId) -> f64) -> [Vec<NodeId>; 3] {
+        let [mut short, mut long, mut second] = [vec![], vec![], vec![]];
         while let Some(job) = g.next_behind(ABLE, false) {
             assert!(short.len() + long.len() < 99, "asks for ever: {job:?}");
-            assert_eq!(job.visits, None, "nothing but first looks and normal checks");
             match job.depth {
                 Depth::Quick => { g.learn(job.node, says(9, Depth::Quick, 0.0, "E5")); }
                 Depth::First => {
@@ -1613,13 +1618,18 @@ mod tests {
                     g.learn(job.node, Analysis { visits: 4, ..says(9, Depth::First, score(job.node), "E5") });
                     short.push(job.node);
                 }
+                Depth::Checked if job.visits == Some(160) => {
+                    g.learn_more(job.node, Analysis { visits: 160, ..says(9, Depth::Checked, checks(job.node), "E5") });
+                    second.push(job.node);
+                }
                 Depth::Checked => {
+                    assert!(second.is_empty(), "second looks come last");
                     g.learn(job.node, says(9, Depth::Checked, checks(job.node), "E5"));
                     long.push(job.node);
                 }
             }
         }
-        (short, long)
+        [short, long, second]
     }
 
     #[test]
@@ -1645,8 +1655,8 @@ mod tests {
         assert!(v.line[2].loss.is_none() && g.review().analysed == 1);
         assert_eq!(serde_json::to_value(g.save_plan(true).unwrap().notebook).unwrap()["doubts"], 3);
 
-        let (short, long) = work_through(&mut g, &first, &checks);
-        assert_eq!((short, long), (vec![line[5]], line[..4].to_vec()));
+        // The loss of 7 is close to the limit, so it gets the second look of the thorough way too.
+        assert_eq!(work_through(&mut g, &first, &checks), [vec![line[5]], line[..4].to_vec(), line[2..4].to_vec()]);
         let v = g.view(&settings, 2);
         assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), Some(Verdict::Mistake), Some(Verdict::Good), Some(Verdict::Slack)]);
         assert!(v.line.iter().all(|m| !m.checking));
@@ -1666,7 +1676,7 @@ mod tests {
         // The thorough way: what rests on first looks goes, what rests on checks stays.
         assert!(g.check_lightly(false) && !g.check_lightly(false));
         let v = g.view(&settings, 3);
-        assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), None, None, None], "a mistake near the limit waits for its second look");
+        assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), Some(Verdict::Mistake), None, None]);
         assert_eq!(g.next_behind(ABLE, false).map(|j| (j.depth, j.visits)), Some((Depth::Checked, None)));
     }
 
@@ -1680,7 +1690,7 @@ mod tests {
         g.learn(line[2], Analysis { visits: 4, ..says(9, Depth::First, 20.0, "E5") });
         assert!(g.view(&Settings::default(), 1).line.iter().all(|m| m.verdict.is_none() && !m.checking));
         // So the board gets a first look as well.
-        let (short, long) = work_through(&mut g, &|n| if n == line[0] { 0.0 } else { 20.0 }, &|_| 0.0);
+        let [short, long, _] = work_through(&mut g, &|n| if n == line[0] { 0.0 } else { 20.0 }, &|_| 0.0);
         assert!(short.contains(&line[1]) && short.len() == 3 && long.is_empty(), "{short:?} {long:?}");
         assert!(g.view(&Settings::default(), 1).line.iter().all(|m| m.verdict == Some(Verdict::Good) || m.verdict == Some(Verdict::Best)));
         // Other visits: the old check does not count any more, and nothing is judged from it.
@@ -1705,11 +1715,18 @@ mod tests {
             assert!(g.still_wanted(&job, true, ABLE));
             g.learn(n, says(9, Depth::Checked, if n == line[1] { -8.0 } else { 0.0 }, "E5"));
         }
+        // The next move is fine, so it is not checked in advance. This one is close to the limit.
+        assert!(g.comment(line[1], &settings, ABLE).is_none() && g.view(&settings, 1).line[0].checking);
+        let more = |g: &mut Game, n, score| { g.learn_more(n, Analysis { visits: 160, ..says(9, Depth::Checked, score, "E5") }); };
+        for n in [line[0], line[1]] {
+            let job = g.next_in_front(ABLE).unwrap();
+            assert_eq!((job.node, job.visits), (n, Some(160)));
+            more(&mut g, n, if n == line[1] { -8.0 } else { 0.0 });
+        }
+        assert!(g.next_in_front(ABLE).is_none());
         assert_eq!(g.comment(line[1], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Mistake));
-        assert!(g.next_in_front(ABLE).is_none(), "the next move is fine, so it is not checked in advance");
         // What the coach said gives way when a longer look says something else.
-        g.learn_more(line[0], Analysis { visits: 160, ..says(9, Depth::Checked, 0.0, "E5") });
-        g.learn_more(line[1], Analysis { visits: 160, ..says(9, Depth::Checked, -20.0, "E5") });
+        more(&mut g, line[1], -20.0);
         assert_eq!(g.comment(line[1], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Blunder));
         assert_eq!(g.entries.len(), 1);
     }
