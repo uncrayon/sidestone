@@ -3,11 +3,11 @@ import { api } from "../lib/backend";
 import { Board } from "../components/Board";
 import { Coach } from "../components/Coach";
 import { PlayActions, PlayerBar, Problem } from "../components/PlayerBar";
-import { gameTitle, unfinished } from "../components/library/GameCard";
+import { gameTitle } from "../components/library/GameCard";
 import { Icon } from "../components/Icon";
 import { PositionPanel } from "../components/PositionPanel";
 import { Transport, togglePlaying } from "../components/Transport";
-import { boardBefore, colorName, costly, emptyBoard, isLive, other, playOut, resultText, shownLayers, stoneNumbers } from "../lib/board";
+import { boardBefore, colorName, costly, emptyBoard, isLive, mayPlay, other, playOut, resultText, shownLayers, stoneNumbers } from "../lib/board";
 import { replayStep } from "../lib/replay";
 import { FAR, get, go, hint as nextHint, openGame, play, saveGame, set, showCoach, step, undo, useStore, type AppState } from "../lib/store";
 import type { GameView as Game, LibraryGame, Settings } from "../lib/types";
@@ -101,7 +101,7 @@ function useNews(view: Game): string {
     const who = colorName(other(view.toPlay));
     const taken = view.moveNumber === before.moveNumber + 1 ? view.captures.black + view.captures.white - before.captures.black - before.captures.white : 0;
     const captured = taken > 0 ? ` ${taken} ${taken === 1 ? "stone" : "stones"} captured.` : "";
-    const turn = isLive(view) && view.toPlay === view.you ? " Your turn." : "";
+    const turn = !isLive(view) || !mayPlay(view) ? "" : view.twoPeople ? ` ${colorName(view.toPlay)} to play.` : " Your turn.";
     setNews(`Move ${view.moveNumber}. ${view.lastMove === "pass" ? `${who} passed.` : `${who} played ${view.lastMove}.`}${captured}${turn}`);
   }, [view]);
   return news;
@@ -150,10 +150,10 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
   const areas = shown.opportunities ? [...(view.facts?.opportunities ?? [])] : [];
   if (hint?.area && !areas.some((a) => a.center === hint.area!.center)) areas.push(hint.area);
   const quiet = live && settings.coach === "quiet";
-  const { mistake, chance } = quiet || !layers.mistakes ? { mistake: null, chance: null } : costly(view);
+  const { mistakes, chance } = quiet || !layers.mistakes ? { mistakes: [], chance: null } : costly(view);
 
   const looking = live && !view.variation && view.moveNumber < view.lineLength;
-  const canPlay = live ? !looking && view.toPlay === view.you : true;
+  const canPlay = live ? !looking && mayPlay(view) : true;
   const last = view.lastMove && view.lastMove !== "pass" ? view.lastMove : null;
   const label = `Board, ${size}×${size}. Move ${view.moveNumber}${view.lastMove ? `, ${colorName(other(view.toPlay))} ${view.lastMove}` : ""}.`;
 
@@ -171,8 +171,8 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
             board={view.board} size={size} label={label} lastMove={last} coordinates={layers.coordinates} koPoint={view.koPoint} toPlay={view.toPlay} numbers={numbers}
             ownership={shown.territory ? view.analysis?.ownership : null} areas={areas} ideas={ideas}
             danger={shown.danger && !quiet ? view.facts?.groups.filter((g) => g.status === "atari" || g.status === "weak") : undefined}
-            mistake={mistake} chance={chance} keyboard spot={overlay && "spot" in overlay ? overlay.spot : null}
-            onPlay={canPlay ? play : undefined}
+            mistakes={mistakes} chance={chance} keyboard spot={overlay && "spot" in overlay ? overlay.spot : null}
+            onPlay={canPlay ? play : undefined} waits={view.twoPeople ? "once you are back at the last move" : undefined}
           />
         )}
         <div className="under">
@@ -194,7 +194,7 @@ function Welcome() {
   useEffect(() => {
     let old = false;
     api.libraryList({ shelf: "local", text: "", collection: null, size: null, offset: 0, limit: 30 }).then(
-      ({ games }) => !old && setLast(games.find(unfinished) ?? null),
+      ({ games }) => !old && setLast(games.find((g) => g.unfinished) ?? null),
       () => {}, // The library itself shows what went wrong.
     );
     return () => void (old = true);

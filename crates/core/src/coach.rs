@@ -63,7 +63,8 @@ impl Terms {
         Self { explain: !strong, seen: BTreeSet::new() }
     }
 
-    fn explain(&mut self, text: &str) -> Option<&'static str> {
+    /// `yours`: the note speaks to one of the players. Otherwise nobody's stones are "yours".
+    fn explain(&mut self, text: &str, yours: bool) -> Option<String> {
         if !self.explain {
             return None;
         }
@@ -74,7 +75,7 @@ impl Terms {
         });
         let (term, meaning) = TERMS.iter().find(|(t, _)| !self.seen.contains(t) && has(t))?;
         self.seen.insert(term);
-        Some(meaning)
+        Some(if yours { meaning.to_string() } else { meaning.replace("your stones", "the stones").replace("so you must", "so a player must") })
     }
 }
 
@@ -85,11 +86,12 @@ pub struct Scene<'a> {
     pub before: &'a Position,
     pub before_analysis: Option<&'a Analysis>,
     pub after_analysis: Option<&'a Analysis>,
-    /// The side the person plays. None when they watch a record.
+    /// The side the person plays. None when they watch a record, or when both players are here.
     pub you: Option<Color>,
 }
 
-/// Whether the coach speaks about this move. In a record, "mistakes" means the key moves of both sides.
+/// Whether the coach speaks about this move. In a record, "mistakes" means the key moves of both
+/// sides. When both players are here, `you` is the side that made the move.
 pub fn wants_note(mode: CoachMode, m: &MoveFacts, you: Option<Color>) -> bool {
     let mistake = m.verdict >= Some(Verdict::Mistake);
     match (mode, you) {
@@ -147,7 +149,7 @@ pub fn move_note(m: &MoveFacts, scene: &Scene, terms: &mut Terms) -> Note {
     }
     said.truncate(3);
     let mut text = said.join(" ");
-    if let Some(meaning) = terms.explain(&text) {
+    if let Some(meaning) = terms.explain(&text, scene.you.is_some()) {
         text = format!("{text} {meaning}");
     }
     let mut sources = vec![];
@@ -628,9 +630,10 @@ pub struct Practise { pub title: String, pub text: String }
 
 const WORST: usize = 5;
 
-/// Looks back at a game: `you` is the side to review, None for both.
-pub fn review(line: &[ReviewMove], you: Option<Color>) -> Review {
-    let mine = |m: &&ReviewMove| you.is_none_or(|c| c == m.facts.color);
+/// Looks back at a game: `side` is the one to review, None for both. `yours` when the person who
+/// reads it played that side.
+pub fn review(line: &[ReviewMove], side: Option<Color>, yours: bool) -> Review {
+    let mine = |m: &&ReviewMove| side.is_none_or(|c| c == m.facts.color);
     let cost = |m: &ReviewMove| if m.facts.verdict >= Some(Verdict::Slack) { m.facts.loss.unwrap_or(0.0) } else { 0.0 };
     let mut phases: Vec<PhaseLoss> = vec![];
     for m in line {
@@ -643,12 +646,12 @@ pub fn review(line: &[ReviewMove], you: Option<Color>) -> Review {
     let total = line.iter().filter(mine).filter(|m| m.open || m.facts.verdict.is_some()).count();
     let analysed = line.iter().filter(mine).filter(|m| m.facts.verdict.is_some()).count();
     let mut mistakes: Vec<&ReviewMove> = line.iter().filter(mine).filter(|m| m.facts.verdict >= Some(Verdict::Mistake)).collect();
-    let practise = theme(&mistakes);
+    let practise = theme(&mistakes, yours);
     mistakes.sort_by(|a, b| cost(b).total_cmp(&cost(a)));
     let large: f64 = mistakes.iter().map(|m| cost(m)).sum();
     let all: f64 = phases.iter().map(|p| p.lost).sum();
     Review {
-        headline: headline(&mistakes, large, all - large, analysed, total, you.is_some()),
+        headline: headline(&mistakes, large, all - large, analysed, total, side.map(|c| if yours { "your".into() } else { format!("{}'s", name(c)) })),
         moves: mistakes.iter().take(WORST).map(|m| ReviewedMove { move_number: m.facts.move_number, note: m.note.clone(), board: m.board.clone() }).collect(),
         phases,
         practise,
@@ -657,7 +660,7 @@ pub fn review(line: &[ReviewMove], you: Option<Color>) -> Review {
     }
 }
 
-fn headline(mistakes: &[&ReviewMove], lost: f64, rest: f64, analysed: usize, total: usize, yours: bool) -> String {
+fn headline(mistakes: &[&ReviewMove], lost: f64, rest: f64, analysed: usize, total: usize, whose: Option<String>) -> String {
     if analysed == 0 {
         return "The engine has not checked this game yet.".into();
     }
@@ -666,10 +669,18 @@ fn headline(mistakes: &[&ReviewMove], lost: f64, rest: f64, analysed: usize, tot
     let smaller = if rest >= 1.0 { format!(" Smaller losses add up to {}{}.", if mistakes.is_empty() { "" } else { "another " }, points(rest)) } else { String::new() };
     if mistakes.is_empty() {
         // Moves that are not checked may well be mistakes, so nothing sounds like a result yet.
-        return format!("No {}mistakes found{}.{smaller}{so_far}", if yours { "" } else { "large " }, if analysed < total { " yet" } else { "" });
+        let what = match whose.as_deref() {
+            Some("your") => "No mistakes found".to_string(),
+            Some(side) => format!("No mistakes found in {side} moves"),
+            None => "No large mistakes found".into(),
+        };
+        return format!("{what}{}.{smaller}{so_far}", if analysed < total { " yet" } else { "" });
     }
     let n = mistakes.len();
-    let moves = format!("{} {}{}", capital(&number(n)), if yours { "of your move" } else { "move" }, if yours || n > 1 { "s" } else { "" });
+    let moves = match whose {
+        Some(whose) => format!("{} of {whose} moves", capital(&number(n))),
+        None => format!("{} move{}", capital(&number(n)), if n > 1 { "s" } else { "" }),
+    };
     let phase = mistakes[0].phase;
     let place = if n > 1 && mistakes.iter().all(|m| m.phase == phase) { format!(", all in the {}", phase_name(phase)) } else { String::new() };
     let sum = if n > 1 && place.is_empty() { " in all" } else { "" };
@@ -681,24 +692,24 @@ fn phase_name(phase: Phase) -> &'static str {
 }
 
 /// The one thing at least two mistakes, and at least half of them, have in common.
-fn theme(mistakes: &[&ReviewMove]) -> Option<Practise> {
+fn theme(mistakes: &[&ReviewMove], yours: bool) -> Option<Practise> {
     let did = |m: &MoveFacts, kinds: &[&str]| m.motifs.iter().any(|f| kinds.contains(&f.kind.as_str()));
     let missed = |m: &MoveFacts, kinds: &[&str]| m.best_motifs.iter().any(|f| kinds.contains(&f.kind.as_str()));
     type Test<'a> = Box<dyn Fn(&MoveFacts) -> bool + 'a>;
     let themes: [(&str, &str, Test); 3] = [
         (
             "Count free points",
-            "Before each move, look for stones with one or two free points, yours first.",
+            if yours { "Before each move, look for stones with one or two free points, yours first." } else { "Before each move, look for stones with one or two free points, on both sides." },
             Box::new(|m| did(m, &["leftInAtari", "selfAtari", "ladderAgainst"]) || missed(m, &["saveFromAtari", "capture"])),
         ),
         (
             "Look for the cut",
-            "Before you play elsewhere, ask whether one move can split your stones, or your opponent's.",
+            if yours { "Before you play elsewhere, ask whether one move can split your stones, or your opponent's." } else { "Before a move elsewhere, ask whether one move can split the stones of either side." },
             Box::new(|m| did(m, &["cuttingPoint"]) || missed(m, &["connect", "cut"])),
         ),
         (
             "Urgent before big",
-            "The point you needed was also your opponent's best next move. Ask first where both sides want to play.",
+            if yours { "The point you needed was also your opponent's best next move. Ask first where both sides want to play." } else { "The point that was needed was also the other side's best next move. Ask first where both sides want to play." },
             Box::new(|m| m.best.as_ref().is_some_and(|b| m.punish.first() == Some(&b.point) && b.point != m.point)),
         ),
     ];
@@ -722,12 +733,14 @@ mod tests {
     #[test]
     fn a_word_is_explained_once_and_not_to_a_stronger_player() {
         let mut weak = Terms::new("12 kyu");
-        assert!(weak.explain("It leaves a cutting point.").unwrap().starts_with("A cutting point"));
-        assert_eq!(weak.explain("Another cutting point."), None);
-        assert_eq!(weak.explain("KataGo took a look at Tokyo."), None, "a word inside a word is not the term");
-        assert!(weak.explain("It takes a ko: wait.").is_some());
+        assert!(weak.explain("It leaves a cutting point.", true).unwrap().starts_with("A cutting point"));
+        assert_eq!(weak.explain("Another cutting point.", true), None);
+        assert_eq!(weak.explain("KataGo took a look at Tokyo.", true), None, "a word inside a word is not the term");
+        assert!(weak.explain("It takes a ko: wait.", true).is_some());
+        let mut watching = Terms::new("");
+        assert_eq!(watching.explain("It leaves a cutting point.", false).unwrap(), "A cutting point is an empty point where one move splits the stones in two.");
         for strong in ["9k", "3 dan", "1d", "7p"] {
-            assert_eq!(Terms::new(strong).explain("In atari."), None, "{strong}");
+            assert_eq!(Terms::new(strong).explain("In atari.", true), None, "{strong}");
         }
     }
 

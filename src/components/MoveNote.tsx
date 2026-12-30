@@ -36,6 +36,8 @@ export function MoveNote({ entry, view }: { entry: Extract<ThreadEntry, { kind: 
   const phase = note.verdict === null && /opening|middle game|endgame/i.test(note.title);
 
   const takeBack = live && offer && entry.canTakeBack && !settled;
+  // Of two people the other one may have answered already. Then that move goes too.
+  const both = !!view.twoPeople && moveNumber < view.line.length;
   return (
     <div className="go-note">
       <div className="go-note-head">
@@ -49,14 +51,14 @@ export function MoveNote({ entry, view }: { entry: Extract<ThreadEntry, { kind: 
       <Sources note={{ sources: better ? [...note.sources, ...better.sources] : note.sources }} />
       {bad && (
         <div className="go-note-actions">
-          {takeBack && <button className="go-btn go-btn-small" onClick={undo}><Icon name="undo" />Take back</button>}
+          {takeBack && <button className="go-btn go-btn-small" onClick={() => undo(view.twoPeople ? move?.node : undefined)}><Icon name="undo" />{both ? "Take back both moves" : "Take back"}</button>}
           <button className="go-btn go-btn-small" aria-pressed={!!better} onClick={() => toggleBetter(moveNumber)}><Icon name="eye" />{better ? "Hide the better move" : "Show the better move"}</button>
           {takeBack && <button className="go-btn go-btn-flat go-btn-small" onClick={() => set({ settled: [...get().settled, entry.id] })}>Play on</button>}
         </div>
       )}
       {phase && live && (
         <div className="go-note-actions">
-          {/endgame/i.test(note.title) && moveNumber >= view.moveNumber - 1 && <button className="go-btn go-btn-small" onClick={() => hint("area")}><Icon name="bulb" />Quiz me on the biggest move</button>}
+          {/endgame/i.test(note.title) && moveNumber >= view.moveNumber - 1 && <button className="go-btn go-btn-small" onClick={() => hint("area")}><Icon name="bulb" />{view.twoPeople ? "Show where the biggest move is" : "Quiz me on the biggest move"}</button>}
           <button className="go-btn go-btn-flat go-btn-small" onClick={() => saveSettings({ phaseNotices: false })}>Don't announce this</button>
         </div>
       )}

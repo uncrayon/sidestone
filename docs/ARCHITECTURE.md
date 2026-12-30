@@ -69,7 +69,7 @@ KataGo has no official download for macOS and for Linux on ARM. `scripts/build-k
 
 ## The claim check
 
-`crates/core/src/check.rs` takes a text apart sentence by sentence. `check/text.rs` splits a sentence into its parts and says for each whether it speaks of the board now, of an earlier one or of one that is only imagined; `check/stones.rs` and `check/score.rs` test what the parts claim against the board and a `Proof`. `check/language.rs` tells by the common words whether a sentence is English. Put a number into the field of `Proof` that says what it is. `crates/core/tests/data/claims.txt` holds the sentences it must keep and remove: when a wording gets through, add it there first.
+`crates/core/src/check.rs` takes a text apart sentence by sentence. `check/text.rs` splits a sentence into its parts and says for each whether it speaks of the board now, of an earlier one or of one that is only imagined; `check/stones.rs` and `check/score.rs` test what the parts claim against the board and a `Proof`. `check/language.rs` tells by the common words whether a sentence is English. In a game of two people nobody knows who "you" is, so a sentence with "you" or "your opponent" stays only when it is true for both sides. Put a number into the field of `Proof` that says what it is. `crates/core/tests/data/claims.txt` holds the sentences it must keep and remove: when a wording gets through, add it there first.
 
 ## The open game
 
@@ -77,11 +77,14 @@ KataGo has no official download for macOS and for Linux on ARM. `scripts/build-k
 
 - **No answer can land on the wrong move.** Every question carries the game's `generation` and the node. Node ids are never used twice, so an answer about a move that was taken back, or about a game that was closed, finds nothing and is dropped. A reply of the opponent also carries a ticket, which taking back cancels.
 - **A played move returns at once.** The opponent is asked straight away and does not wait for the coach. The verdict comes when both sides of the move are checked, so the note may appear after the reply. Taking back removes your move and the reply.
+- **A game of two people at one computer** is a `GameKind::Play` whose `Player.you` is `None`. `Game::two_people()` asks for that, and `GameView.twoPeople` tells the interface. A notebook from before has a colour there and loads as it did. Nobody has to answer (`needs_reply` is never true), so it needs no engine and never loads the human-like network. Whoever is to move plays, passes, resigns or asks for a hint.
+- **The coach follows both of them.** A fast answer must not lose a note, so the last two moves are checked first, the newest before the other, and either can be taken back from its note. That button sends the node it means and the last node it saw: when the game has gone on, nothing is taken back. The button under the board takes back one move.
+- Words for two people name a colour, never "you". The names they typed are cut to 30 characters and are not sent to a model.
 - Two loops work for each open game: one for the board in front of you, one for the rest of the game. In the light way the second has helpers that only take first looks. All end when another game is opened.
 - A record whose line has more than 5,000 moves or notes is refused, so that no file can stop the app.
 - The program runs once: a second start brings the first window to the front, because two programs would write over each other's games.
 - The game's lock is held only for a moment, never while waiting for the engine, the disk or a model.
-- A game against the engine saves itself. Moves tried in a record are kept only after "Save to library". The thread, the best analysis of each position and the second looks are stored beside the game file. When a save fails, the person is told once, and the open game is not closed for a new one.
+- A game that is played here saves itself, against the engine or between two people. `LibraryGame.unfinished` says that it can go on. Moves tried in a record are kept only after "Save to library". The thread, the best analysis of each position and the second looks are stored beside the game file. When a save fails, the person is told once, and the open game is not closed for a new one.
 - `GameView.revision` counts up with every view. The interface ignores an older one. `GameView.problem` says why the opponent does not move. `GameView.removed` says that the file was deleted from the library while the game was open: it is not saved again by itself, only when the person asks.
 - A note is reworded by the model that is chosen when its turn comes, not by the one that was chosen when it was written.
 
@@ -102,19 +105,19 @@ Types are in `src/lib/types.ts`. Errors are strings a person can read.
 | command | arguments | returns |
 | --- | --- | --- |
 | `game_current` | | `GameView \| null` |
-| `game_new` | `options: NewGame` | `GameView` |
+| `game_new` | `options: NewGame` | `GameView`; with `names` it is a game of two people |
 | `game_prepare` | `size: number` | (the window for a new game is open: loads the human-like network) |
 | `game_open` | `id: string` (library id) | `GameView` |
 | `game_play` | `point: string` ("pass" too) | `GameView`; in a record it starts a variation |
-| `game_undo` | | `GameView` (takes back your last move and the reply) |
-| `game_resign` | | `GameView` |
+| `game_undo` | `node?: number, last?: number` | `GameView` (takes back your last move and the reply; with two people the last move only). `node` is the move a note is about, `last` the newest move the person saw |
+| `game_resign` | | `GameView` (with two people the side to move resigns) |
 | `game_goto` | `node: number` | `GameView` |
 | `game_step` | `by: number` (large values go to the ends) | `GameView` |
 | `game_main_line` | | `GameView` (leave a variation) |
 | `game_hint` | `step: HintStep` | `Hint` |
 | `game_show_better` | `moveNumber: number` | `Hint` (step "move" for a past mistake) |
 | `game_save` | | `string` (library id) |
-| `game_review` | | `Review` |
+| `game_review` | `side: Color \| null` | `Review` of one side, or of both; a game against the engine is always about you |
 | `game_sgf` | | `string` |
 | `game_export` | `path: string` | `string`, the file it wrote: `.sgf` is added when it is missing, and then no file is written over |
 | `chat_ask` | `text: string` | `string` (entry id; the answer arrives by events) |

@@ -12,7 +12,7 @@ mod text;
 use crate::board::Position;
 use crate::types::{Analysis, Color, MoveFacts, PositionFacts};
 use std::collections::HashSet;
-use text::{GENERAL, Named, Sentence, bullet, named_points, sentences, words};
+use text::{GENERAL, Named, Sentence, Word, bullet, named_points, sentences, words};
 
 /// Leads, from Black's side, and Black's chances, 0 to 1.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -104,7 +104,8 @@ pub struct Known<'a> {
     /// Points from the facts, a tool result, the game or the question, as GTP text in capitals.
     pub allowed: &'a HashSet<String>,
     pub proof: &'a Proof,
-    /// The side the person plays, for "your stones".
+    /// The side the person plays, for "your stones". None in a record, or when both players are
+    /// here: then a sentence about "you" has to be true whichever side reads it.
     pub you: Option<Color>,
 }
 
@@ -183,10 +184,13 @@ fn run(text: &str, known: &Known) -> Checked {
         for sentence in sentences(&line[start..]) {
             let words = words(sentence);
             let points = named_points(sentence, &words, known.position.size());
-            let text = Sentence::new(sentence, &words, &points, known.position, known.you);
             let named = points.iter().all(|p| p.at.is_some() && known.allowed.contains(&p.text));
             let foreign = language::foreign(language::count(&words, &points)).unwrap_or(whole);
-            let right = if foreign { language::numbers_are_known(sentence, known) } else { stones::stones_are_right(&text, known, &chains) && score::scores_are_right(&text, known) };
+            let right = if foreign { language::numbers_are_known(sentence, known) } else { readings(known.you, &words).iter().all(|&you| {
+                let known = &Known { you, ..*known };
+                let text = Sentence::new(sentence, &words, &points, known.position, you);
+                stones::stones_are_right(&text, known, &chains) && score::scores_are_right(&text, known)
+            }) };
             if named && right {
                 out.unread |= foreign;
                 kept.push_str(&marked(sentence, &points, &mut out.points));
@@ -210,6 +214,19 @@ fn run(text: &str, known: &Known) -> Checked {
     }
     out.text = untuck_marks(&out.text);
     out
+}
+
+/// Who "you" may be in this sentence.
+fn readings(you: Option<Color>, words: &[Word]) -> &'static [Option<Color>] {
+    let says = |list: &[&str]| words.iter().any(|w| list.contains(&w.text.as_str()));
+    match you {
+        Some(Color::Black) => &[Some(Color::Black)],
+        Some(Color::White) => &[Some(Color::White)],
+        // "The game is lost" speaks to somebody as well. "Black pushes the opponent back" says itself
+        // whose opponent it is.
+        None if says(&["you", "your", "yours"]) || says(&["opponent", "they", "won", "lost"]) && !says(&["black", "white"]) => &[Some(Color::Black), Some(Color::White)],
+        None => &[None],
+    }
 }
 
 fn marked(s: &str, points: &[Named], all: &mut Vec<String>) -> String {

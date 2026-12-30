@@ -19,13 +19,15 @@ export interface BoardProps {
   /** Move numbers to write on the stones. */
   numbers?: Map<string, number> | null;
   /** A stone that lost points. */
-  mistake?: string | null;
+  mistakes?: string[];
   /** A point the text talks about. */
   spot?: string | null;
   koPoint?: string | null;
   toPlay?: Color;
   /** Stones can be placed by click or with the keyboard. */
   onPlay?: (point: string) => void;
+  /** When stones can be placed again, for a screen reader. Without it: when it is the person's turn. */
+  waits?: string;
   /** The arrow keys move a cursor. Stays on while the opponent thinks, so that the keyboard keeps its place. */
   keyboard?: boolean;
   /** A stone of the other side that lost points: a chance, not a fault of yours. */
@@ -177,11 +179,14 @@ export function Board(p: BoardProps) {
           return at && stoneAt(at) === "." && <Badge key={idea.point} className="go-idea" x={at.x} y={at.y} r={0.42} text={idea.label} />;
         })}
         {p.chance && toXY(p.chance, size) && <circle className="chance-ring" cx={toXY(p.chance, size)!.x} cy={toXY(p.chance, size)!.y} r="0.53"><title>This move lost points. It may be your chance.</title></circle>}
-        {p.mistake && toXY(p.mistake, size) && (
-          <g className="mistake-badge">
-            <Badge className="go-badge-disc" x={toXY(p.mistake, size)!.x + 0.38} y={toXY(p.mistake, size)!.y - 0.38} r={0.28} text="!" />
-          </g>
-        )}
+        {p.mistakes?.map((point) => {
+          const at = toXY(point, size);
+          return at && (
+            <g key={point} className="mistake-badge">
+              <Badge className="go-badge-disc" x={at.x + 0.38} y={at.y - 0.38} r={0.28} text="!" />
+            </g>
+          );
+        })}
         {p.spot && toXY(p.spot, size) && <circle className="spot-ring" cx={toXY(p.spot, size)!.x} cy={toXY(p.spot, size)!.y} r="0.56" />}
         {ghost && <g className="go-ghost"><Stone x={ghost.x} y={ghost.y} black={toPlay === "black"} /></g>}
         {cursor && (
@@ -193,7 +198,7 @@ export function Board(p: BoardProps) {
       </svg>
       {p.keyboard && (
         <>
-          <span id={help} className="sr-only">Arrow keys move the cursor. Enter plays there{onPlay ? "" : " when it is your turn"}.</span>
+          <span id={help} className="sr-only">Arrow keys move the cursor. Enter plays there{onPlay ? "" : ` ${p.waits ?? "when it is your turn"}`}.</span>
           <span className="sr-only" role="status">
             {cursor && `${toPoint(cursor.x, cursor.y, size)}, ${{ X: "black stone", O: "white stone" }[stoneAt(cursor)] ?? (open(toPoint(cursor.x, cursor.y, size)) ? "empty" : `not free for ${colorName(toPlay)}`)}`}
           </span>

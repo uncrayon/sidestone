@@ -26,8 +26,10 @@ export type ThreadEntry =
   | { id: string; kind: "answer"; moveNumber: number; text: string; sources: Source[]; model: string; status: "streaming" | "done" | "stopped" | "failed"; error: string | null; dropped: number; /** Not in English, so only its points and numbers were checked. */ unread?: boolean };
 export interface GameView {
   id: string; kind: GameKind; saved: boolean; info: GameInfo;
-  /** Which side the person plays; null when watching a record. */
+  /** Which side the person plays; null when watching a record, and when two people play. */
   you: Color | null; opponent: string | null;
+  /** Two people play each other at this computer. */
+  twoPeople?: boolean;
   node: number; moveNumber: number; lineLength: number;
   /** Row by row from the top left: ".", "X" (Black), "O" (White). */
   board: string; toPlay: Color; lastMove: string | null; koPoint: string | null;
@@ -45,7 +47,7 @@ export interface GameView {
   /** The file of this game was deleted from the library while the game was open. */
   removed?: boolean;
 }
-export interface NewGame { size: 9 | 13 | 19; you: Color | "random"; opponentRank: string /* "10k", "1d", "max" */; handicap: number; komi: number; rules: Rules; coach: CoachMode }
+export interface NewGame { size: 9 | 13 | 19; you: Color | "random"; opponentRank: string /* "10k", "1d", "max" */; handicap: number; komi: number; rules: Rules; coach: CoachMode; /** Set when two people play each other here. Then `you` and the rank count for nothing. */ names?: { black: string; white: string } }
 export type CoachMode = "quiet" | "mistakes" | "guided";
 export type HintStep = "area" | "idea" | "move";
 export interface Hint { step: HintStep; text: string; area: Area | null; point: string | null; pv: string[]; sources: Source[] }
@@ -53,7 +55,7 @@ export interface Review { headline: string; moves: { moveNumber: number; note: N
 
 // --- library ---
 export type Shelf = "local" | "downloaded";
-export interface LibraryGame { id: string; shelf: Shelf; info: GameInfo; moves: number; added: string; collection: string | null; /** Position after 60 moves or the last. */ thumb: string; analysed: boolean }
+export interface LibraryGame { id: string; shelf: Shelf; info: GameInfo; moves: number; added: string; collection: string | null; /** Position after 60 moves or the last. */ thumb: string; analysed: boolean; /** Played here, and it can still go on. */ unfinished: boolean }
 export interface LibraryQuery { shelf: Shelf | null; text: string; collection: string | null; size: number | null; offset: number; limit: number }
 export interface LibraryPage { total: number; games: LibraryGame[]; collections: { name: string; count: number }[] }
 export interface Pack { id: string; name: string; text: string; bytes: number; games: number | null; installed: boolean; source: string; terms: string }

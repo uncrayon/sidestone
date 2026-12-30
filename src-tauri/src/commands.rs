@@ -7,6 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sidestone_ai::AiProvider;
 use sidestone_core::coach::{Hint, HintStep, Review};
+use sidestone_core::sgf::NodeId;
+use sidestone_core::types::Color;
 use sidestone_engine::{DownloadProgress, DownloadState, EngineStatus};
 use sidestone_library::import::{Imported, import};
 use sidestone_library::ogs::{OgsGame, OgsPlayer};
@@ -41,7 +43,7 @@ pub async fn game_open(app: Running<'_>, id: String) -> Answer<GameView> { app.o
 pub async fn game_play(app: Running<'_>, point: String) -> Answer<GameView> { app.play(&point) }
 
 #[tauri::command]
-pub async fn game_undo(app: Running<'_>) -> Answer<GameView> { app.undo() }
+pub async fn game_undo(app: Running<'_>, node: Option<NodeId>, last: Option<NodeId>) -> Answer<GameView> { app.undo(node.zip(last)) }
 
 #[tauri::command]
 pub async fn game_resign(app: Running<'_>) -> Answer<GameView> { app.resign() }
@@ -65,7 +67,7 @@ pub async fn game_show_better(app: Running<'_>, move_number: u32) -> Answer<Hint
 pub async fn game_save(app: Running<'_>) -> Answer<String> { app.save(true).await?.ok_or_else(|| "There is no open game to save.".into()) }
 
 #[tauri::command]
-pub async fn game_review(app: Running<'_>) -> Answer<Review> { app.review().await }
+pub async fn game_review(app: Running<'_>, side: Option<Color>) -> Answer<Review> { app.review(side).await }
 
 #[tauri::command]
 pub async fn game_sgf(app: Running<'_>) -> Answer<String> { app.sgf() }

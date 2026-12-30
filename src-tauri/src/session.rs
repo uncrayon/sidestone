@@ -32,6 +32,8 @@ const CHECK_LIMIT: Duration = Duration::from_secs(12);
 /// How the notice starts that a finished game still waits for its count.
 const UNCOUNTED: &str = "It could not be counted yet.";
 const MAX_QUESTION: usize = 4000;
+/// Longer names fit nowhere on the screen.
+const MAX_NAME: usize = 30;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,7 +46,15 @@ pub struct NewGame {
     pub komi: f64,
     pub rules: Rules,
     pub coach: CoachMode,
+    /// Set when two people play each other here. Then `you` and the rank count for nothing.
+    #[serde(default)]
+    pub names: Option<Names>,
 }
+
+/// What the two players typed, as they typed it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Names { pub black: String, pub white: String }
 
 pub type Emit = Box<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -186,17 +196,8 @@ impl App {
         let _turn = self.opening.lock().await;
         // The open game must be safe on the disk before it makes room for another.
         self.save(false).await.map_err(|e| format!("The open game could not be saved, so no new one was started. {e}"))?;
-        let rank: Level = o.opponent_rank.parse().map_err(|e: Error| e.to_string())?;
-        let status = self.engine.status().await;
-        match status.state {
-            EngineState::Missing => return Err("There is no opponent yet: the engine is not installed. Install it in Settings, under Engine.".into()),
-            EngineState::Failed => return Err(format!("The engine does not run, so there is no opponent. {}", status.message.unwrap_or_default())),
-            _ if rank != Level::Max && !status.human_available => return Err(match status.message {
-                Some(why) if self.engine.has(Role::Human) => why,
-                _ => "Playing against a rank needs the human-like network. Install it in Settings, or choose full strength.".into(),
-            }),
-            _ => {}
-        }
+        // Two people need no engine to play. What it adds comes as soon as it is there.
+        if o.names.is_none() { self.has_opponent(&o.opponent_rank).await? }
         let mut settings = self.settings.get();
         if settings.coach != o.coach {
             settings.coach = o.coach;
@@ -209,9 +210,15 @@ impl App {
             _ => Color::White,
         };
         if !(-150.0..=150.0).contains(&o.komi) { return Err("That komi is not possible.".into()) }
-        let their_rank = if rank == Level::Max { String::new() } else { o.opponent_rank.clone() };
-        let (me, them) = (("You".to_string(), settings.level.clone()), ("Sidestone".to_string(), their_rank));
-        let ((black, black_rank), (white, white_rank)) = if you == Color::Black { (me, them) } else { (them, me) };
+        let (player, (black, black_rank), (white, white_rank)) = if let Some(names) = o.names {
+            let of = |typed: &str, color| (clean_name(typed).unwrap_or_else(|| name(color).into()), String::new());
+            (Player::two_people(), of(&names.black, Color::Black), of(&names.white, Color::White))
+        } else {
+            let their_rank = if o.opponent_rank == "max" { String::new() } else { o.opponent_rank.clone() };
+            let (me, them) = (("You".to_string(), settings.level.clone()), ("Sidestone".to_string(), their_rank));
+            let (black, white) = if you == Color::Black { (me, them) } else { (them, me) };
+            (Player { you: Some(you), rank: o.opponent_rank }, black, white)
+        };
         let stones = handicap_points(o.size, o.handicap)?;
         let info = GameInfo {
             black, white, black_rank, white_rank, date: sidestone_library::today(), rules: o.rules, komi: o.komi, size: o.size,
@@ -219,10 +226,25 @@ impl App {
         };
         let mut tree = Tree::new(&info).map_err(|e| e.to_string())?;
         tree.set_start(&stones).map_err(|e| e.to_string())?;
-        let game = Game::start(self.next(), tree, Player { you, rank: o.opponent_rank }, &settings);
+        let game = Game::start(self.next(), tree, player, &settings);
         self.close().await;
         self.take_in(game);
         self.view()
+    }
+
+    /// Whether the engine can play at this rank.
+    async fn has_opponent(&self, rank: &str) -> Result<(), String> {
+        let rank: Level = rank.parse().map_err(|e: Error| e.to_string())?;
+        let status = self.engine.status().await;
+        match status.state {
+            EngineState::Missing => Err("There is no opponent yet: the engine is not installed. Install it in Settings, under Engine.".into()),
+            EngineState::Failed => Err(format!("The engine does not run, so there is no opponent. {}", status.message.unwrap_or_default())),
+            _ if rank != Level::Max && !status.human_available => Err(match status.message {
+                Some(why) if self.engine.has(Role::Human) => why,
+                _ => "Playing against a rank needs the human-like network. Install it in Settings, or choose full strength.".into(),
+            }),
+            _ => Ok(()),
+        }
     }
 
     pub async fn open_game(self: &Arc<Self>, id: String) -> Result<GameView, String> {
@@ -298,16 +320,18 @@ impl App {
         self.view()
     }
 
-    pub fn undo(self: &Arc<Self>) -> Result<GameView, String> {
-        let generation = self.open(|g| g.undo().map(|()| g.generation))?;
+    pub fn undo(self: &Arc<Self>, wanted: Option<(NodeId, NodeId)>) -> Result<GameView, String> {
+        let generation = self.open(|g| g.undo(wanted).map(|()| g.generation))?;
         self.after_change(generation);
         self.view()
     }
 
     pub fn resign(self: &Arc<Self>) -> Result<GameView, String> {
         let generation = self.open(|g| {
-            let you = g.you().filter(|_| g.live()).ok_or("There is no game to resign.")?;
-            g.end(format!("{}+R", if you == Color::Black { "W" } else { "B" }));
+            if !g.live() { return Err("There is no game to resign.".into()) }
+            // Of two people, the one whose turn it is gives up.
+            let loser = g.you().unwrap_or_else(|| g.position(g.tip()).to_play());
+            g.end(format!("{}+R", if loser == Color::Black { "W" } else { "B" }));
             Ok(g.generation)
         })?;
         self.after_change(generation);
@@ -336,10 +360,11 @@ impl App {
         self.open(|g| Ok(g.tree.to_sgf()))
     }
 
-    pub async fn review(self: &Arc<Self>) -> Result<Review, String> {
+    /// Without a side, the moves of both.
+    pub async fn review(self: &Arc<Self>, side: Option<Color>) -> Result<Review, String> {
         let app = self.clone();
         // A long game takes a moment, and only its own thread should feel it.
-        blocking(move || app.open(|g| Ok(g.review()))).await
+        blocking(move || app.open(|g| Ok(g.review(side)))).await
     }
 
     /// What follows from any change of the game or of the place in it.
@@ -350,17 +375,14 @@ impl App {
             self.with(generation, |g| {
                 g.end(String::new());
                 if !able {
-                    g.notice(g.tip(), "The game is over", format!("{UNCOUNTED} It is counted as soon as the engine runs again."), vec![]);
+                    let when = if g.two_people() { "It is counted as soon as the engine runs." } else { "It is counted as soon as the engine runs again." };
+                    g.notice(g.tip(), "The game is over", format!("{UNCOUNTED} {when}"), vec![]);
                 }
             });
         }
         self.count_if_due(generation);
         if let Some(goes_on) = self.with(generation, |g| plays_a_rank(g)) { self.engine.expect_opponent(goes_on) }
-        let nodes = self.with(generation, |g| {
-            let mut nodes = vec![g.current];
-            nodes.extend(g.live().then(|| g.last_own()).flatten());
-            nodes
-        });
+        let nodes = self.with(generation, |g| g.talked_about());
         self.comment(generation, nodes.unwrap_or_default());
         self.wake();
         self.ask_opponent(generation);
@@ -584,10 +606,10 @@ impl App {
         // Without the strong network the quick one still draws the graph.
         let only_checks = depth != Depth::Quick && { let s = status.borrow(); s.state != EngineState::Failed && !s.checked_available };
         if !only_checks { self.down.store(true, Ordering::SeqCst) }
-        let here = self.game.lock().unwrap().as_ref().map(|g| (g.generation, g.current));
+        let here = self.game.lock().unwrap().as_ref().map(|g| (g.generation, if g.two_people() { g.talked_about() } else { vec![g.current] }));
         // The coach stops waiting for a verdict and says what the board alone shows.
-        if let Some((generation, node)) = here {
-            self.comment(generation, vec![node]);
+        if let Some((generation, nodes)) = here {
+            self.comment(generation, nodes);
         }
         self.tell_soon();
     }
@@ -869,7 +891,17 @@ impl App {
 
 /// A game that needs the human-like network.
 fn plays_a_rank(g: &Game) -> bool {
-    g.live() && g.player.as_ref().is_some_and(|p| p.rank != "max")
+    g.live() && g.player.as_ref().is_some_and(|p| p.you.is_some() && p.rank != "max")
+}
+
+/// A typed name as one short line that shows what it holds, or none when nothing is left of it.
+fn clean_name(typed: &str) -> Option<String> {
+    // Marks that turn the direction of the text or take no room could make one name look like another.
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
+    let seen: String = typed.chars().take(1000).map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|&c| !hidden(c)).collect();
+    let line = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(MAX_NAME).collect();
+    Some(short.trim_end().to_string()).filter(|s| !s.is_empty())
 }
 
 /// Runs work that blocks away from the threads that serve the interface.
@@ -957,6 +989,8 @@ fn question_about(g: &mut Game, node: NodeId, text: &str, level: &str) -> (Quest
         board: position.board_string(),
         to_play: position.to_play(),
         you: g.you(),
+        two_people: g.two_people(),
+        over: g.ended,
         level: level.into(),
         move_number: at as u32,
         facts: Some(facts),
@@ -965,7 +999,47 @@ fn question_about(g: &mut Game, node: NodeId, text: &str, level: &str) -> (Quest
         notes,
         turns,
         hints_open: g.shown.contains(&node),
-        info: g.you().is_none().then(|| g.tree.info()),
+        // The names two people typed here stay on this computer.
+        info: g.player.is_none().then(|| g.tree.info()),
     };
     (question, evidence)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_name_becomes_one_short_honest_line() {
+        for (typed, clean) in [
+            ("  Anna   Maria ", Some("Anna Maria")),
+            ("Li\u{202e}neB\nWei\u{0}", Some("LineB Wei")),
+            ("王さん", Some("王さん")),
+            (" \u{200b}\t\u{2066} ", None),
+            ("", None),
+        ] {
+            assert_eq!(clean_name(typed).as_deref(), clean, "{typed:?}");
+        }
+        assert_eq!(clean_name(&"ab ".repeat(5000)).unwrap(), "ab ".repeat(10).trim_end());
+        assert!(clean_name("](;B[aa]").is_some_and(|n| n == "](;B[aa]"), "the game file escapes these itself");
+    }
+
+    #[test]
+    fn typed_names_never_reach_a_model_and_those_of_a_record_do() {
+        let info = GameInfo { size: 9, komi: 6.5, black: "Annabel".into(), white: "Bertram".into(), ..Default::default() };
+        let settings = Settings::default();
+        let mut g = Game::start(1, Tree::new(&info).unwrap(), Player::two_people(), &settings);
+        for p in ["A1", "J9", "pass"] { g.play(p).unwrap(); }
+        for ended in [false, true] {
+            if ended { g.end("B+R".into()) }
+            let tip = g.tip();
+            let (q, _) = question_about(&mut g, tip, "Who is ahead?", "10k");
+            let told = json!(q).to_string();
+            assert!(!told.contains("Annabel") && !told.contains("Bertram"), "{told}");
+            assert_eq!((q.two_people, q.over, q.you, q.info), (true, ended, None, None));
+        }
+        let mut record = Game::restore(2, "g1".into(), g.tree.clone(), Notebook::default(), HashMap::new(), &settings).unwrap();
+        let (q, _) = question_about(&mut record, 0, "Who is ahead?", "10k");
+        assert!(!q.two_people && q.info.is_some_and(|i| i.black == "Annabel"));
+    }
 }

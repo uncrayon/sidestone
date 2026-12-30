@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sidestone_core::coach::{CoachMode, HintStep};
 use sidestone_core::types::{Color, Depth, Rules, Verdict};
 use sidestone_engine::{Included, Judging};
-use sidestone_lib::session::{App, Emit, NewGame};
+use sidestone_lib::session::{App, Emit, Names, NewGame};
 use sidestone_lib::{AnswerStatus, GameView, ThreadEntry};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -70,7 +70,11 @@ async fn wait<T>(app: &App, seconds: u64, what: &str, ready: impl Fn(&GameView) 
 }
 
 fn game(size: u8, rank: &str) -> NewGame {
-    NewGame { size, you: "black".into(), opponent_rank: rank.into(), handicap: 0, komi: 6.5, rules: Rules::Japanese, coach: CoachMode::Mistakes }
+    NewGame { size, you: "black".into(), opponent_rank: rank.into(), handicap: 0, komi: 6.5, rules: Rules::Japanese, coach: CoachMode::Mistakes, names: None }
+}
+
+fn two_people(size: u8) -> NewGame {
+    NewGame { names: Some(Names { black: "Anna".into(), white: " ".into() }), ..game(size, "") }
 }
 
 /// A model that first tries a move with a tool, then answers with one sentence the board supports,
@@ -146,6 +150,95 @@ async fn an_opponent_who_cannot_move_waits_and_a_game_that_cannot_be_saved_stays
     assert_eq!(kept.games[0].moves, 2);
     // Windows keeps the folder while the library is open in it.
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Needs no engine, and must not: two people can always play.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_play_save_and_go_on_with_no_engine_at_all() {
+    let _turn = TURN.lock().await;
+    let dir = std::env::temp_dir().join(format!("sidestone session pair {}", std::process::id()));
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    // Not even one that happens to be installed on this computer.
+    std::fs::write(dir.join("config/settings.json"), json!({ "engine": { "path": dir.join("no such program") } }).to_string()).unwrap();
+    let (app, _) = start(&dir);
+    assert!(app.new_game(game(9, "10k")).await.is_err(), "Sidestone itself cannot play");
+    let v = app.new_game(NewGame { handicap: 2, ..two_people(9) }).await.unwrap();
+    assert_eq!((v.two_people, v.you, v.opponent.clone(), v.to_play), (true, None, None, Color::White));
+    assert_eq!((v.info.black.as_str(), v.info.white.as_str(), v.info.black_rank.as_str()), ("Anna", "White", ""));
+    for p in ["E5", "E3", "F6"] {
+        let v = app.play(p).unwrap();
+        assert!(!v.thinking && v.problem.is_none());
+    }
+    // The hint says what the board alone shows, or that there is nothing to say.
+    let _ = app.hint(HintStep::Area).await.unwrap();
+    let tip = app.current().unwrap().node;
+    assert!(app.undo(Some((tip, tip + 1))).is_err());
+    let v = app.undo(Some((tip, tip))).unwrap();
+    assert_eq!((v.move_number, v.to_play), (2, Color::White));
+    let id = app.save(false).await.unwrap().unwrap();
+    app.close().await;
+
+    let (app, _) = start(&dir);
+    let library = app.library().await.unwrap();
+    assert!(library.get(&id).unwrap().unfinished);
+    let v = app.open_game(id.clone()).await.unwrap();
+    assert_eq!((v.two_people, v.ended, v.move_number, v.saved), (true, false, 2, true));
+    app.play("pass").unwrap();
+    let v = app.play("pass").unwrap();
+    assert!(v.ended && v.result.is_none());
+    let texts: Vec<_> = v.thread.iter().filter_map(|e| match e { ThreadEntry::Note { note, .. } => Some(note.text.as_str()), _ => None }).collect();
+    assert_eq!(texts, ["If Black passes too, the game ends and is counted. If not, Black plays on.", "It could not be counted yet. It is counted as soon as the engine runs."]);
+    let review = app.review(None).await.unwrap();
+    assert_eq!((review.analysed, review.moves.len()), (0, 0));
+
+    // The side to move gives up, whichever it is.
+    for (moves, result) in [(&["E5"][..], "B+R"), (&["E5", "C3"][..], "W+R")] {
+        app.new_game(two_people(9)).await.unwrap();
+        for p in moves { app.play(p).unwrap(); }
+        let v = app.resign().unwrap();
+        assert_eq!((v.ended, v.result.as_deref()), (true, Some(result)));
+        assert!(app.resign().is_err());
+    }
+    app.close().await;
+    assert!(library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap().games.iter().all(|g| g.unfinished == (g.id == id)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_of_two_people_hear_about_their_blunders_and_the_game_is_counted() {
+    let Some(b) = bench("pair").await else { return };
+    let app = &b.app;
+    app.new_game(two_people(9)).await.unwrap();
+    // Black's first move on the edge is answered at once with one by White.
+    for p in ["E5", "E3", "A1", "J9"] { app.play(p).unwrap(); }
+    wait(app, 90, "a note for each side", |v| {
+        let titles: Vec<_> = v.thread.iter().filter_map(|e| match e {
+            ThreadEntry::Note { note, can_take_back: true, .. } if note.verdict >= Some(Verdict::Mistake) => Some(note.title.as_str()),
+            _ => None,
+        }).collect();
+        (titles.contains(&"Black played A1") && titles.contains(&"White played J9")).then_some(())
+    }).await;
+    assert!(!app.engine.work().0.eq(&0) && app.current().unwrap().move_number == 4, "nobody moved for them");
+
+    // Black takes back the mistake, and White's answer goes with it.
+    let v = app.current().unwrap();
+    let v = app.undo(Some((v.line[2].node, v.node))).unwrap();
+    assert_eq!((v.move_number, v.to_play, v.thread.len()), (2, Color::Black, 0));
+
+    let (url, requests) = model().await;
+    let mut settings = app.settings.get();
+    (settings.ai.provider, settings.ai.model, settings.ai.local_url) = ("local".into(), Some("m".into()), Some(url));
+    app.change_settings(settings).await.unwrap();
+    app.ask("Who is ahead?".into()).unwrap();
+    wait(app, 60, "the answer", |v| v.thread.iter().any(|e| matches!(e, ThreadEntry::Answer { status: AnswerStatus::Done, .. })).then_some(())).await;
+    let sent = json!(*requests.lock().unwrap()).to_string();
+    assert!(sent.contains("Two people are playing this game") && !sent.contains("Anna"), "{sent}");
+
+    app.play("pass").unwrap();
+    app.play("pass").unwrap();
+    let result = wait(app, 90, "the count", |v| v.result.clone().filter(|_| v.ended)).await;
+    println!("{result}");
+    app.close().await;
 }
 
 /// Two models: the first never answers. Both count how often they are asked.
@@ -227,7 +320,7 @@ async fn a_game_with_a_blunder_a_question_and_a_restart() {
     let better = app.show_better(3).unwrap();
     assert!(better.point.is_some_and(|p| p != "A1"));
 
-    let v = app.undo().unwrap();
+    let v = app.undo(None).unwrap();
     assert_eq!((v.move_number, v.line_length, v.thread.len(), v.to_play), (2, 2, 0, Color::Black));
     // Whatever was still being worked out about the removed moves stays out.
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -307,7 +400,7 @@ async fn a_record_is_analysed_behind_the_reader_and_only_while_it_is_open() {
     let v = app.play("A1").unwrap();
     assert!(v.variation && !v.thinking && v.line_length == 127);
     assert_eq!(app.main_line().unwrap().line_length, total);
-    let review = app.review().await.unwrap();
+    let review = app.review(None).await.unwrap();
     assert!(review.analysed >= 3 && review.analysed < review.total && review.total == total, "{} of {}", review.analysed, review.total);
 
     let second = app.open_game(ids[1].clone()).await.unwrap();
@@ -347,7 +440,7 @@ async fn two_passes_end_the_game_and_it_is_counted() {
     assert!(result.starts_with("W+"), "even territory, and White has the komi: {result}");
     let v = app.current().unwrap();
     assert!(v.thread.iter().any(|e| matches!(e, ThreadEntry::Note { note, .. } if note.title == "The game is over")));
-    assert!(app.undo().is_err());
+    assert!(app.undo(None).is_err());
     app.close().await;
 }
 
@@ -362,7 +455,7 @@ async fn check_all(b: &Bench, id: &str, judging: Judging) -> (Vec<(Option<Verdic
     wait(&b.app, 60, "the first check", |v| (v.analysis.as_ref()?.depth == Depth::Checked).then_some(())).await;
     let (from, before) = (Instant::now(), b.app.engine.work());
     loop {
-        let review = b.app.review().await.unwrap();
+        let review = b.app.review(None).await.unwrap();
         let view = b.app.current().unwrap();
         assert_eq!(b.app.engine.pace().light, light);
         assert!(light || view.line.iter().all(|m| m.score_after.is_none() || m.verdict.is_none() || !m.checking));
@@ -437,7 +530,7 @@ async fn a_review_comes_to_its_end_when_the_visits_change_while_it_runs() {
         set(visits, judging).await;
         let from = Instant::now();
         loop {
-            let review = b.app.review().await.unwrap();
+            let review = b.app.review(None).await.unwrap();
             if review.analysed == review.total { break }
             assert!(from.elapsed() < Duration::from_secs(120), "{} of {}", review.analysed, review.total);
             tokio::time::sleep(Duration::from_millis(100)).await;

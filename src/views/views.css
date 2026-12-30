@@ -97,6 +97,9 @@ li:hover > .view-card-delete, li:focus-within > .view-card-delete { opacity: 1; 
 .view-review { display: flex; flex-direction: column; gap: var(--space-xl); max-width: 980px; margin: 0 auto; }
 .view-review-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-m); }
 .view-review-head > .go-spacer { flex: 1 1 320px; }
+.view-sides { max-width: 100%; box-sizing: border-box; }
+.view-sides button { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.view-sides button .go-ellipsis { max-width: 150px; }
 .view-running { display: flex; flex-direction: column; gap: var(--space-s); }
 .view-running .go-icon { vertical-align: -3px; }
 .view-plain-title { margin: 0; font-size: 14px; line-height: 20px; }

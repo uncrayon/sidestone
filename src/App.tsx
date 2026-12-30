@@ -8,7 +8,7 @@ import { importGames, MainMenu } from "./components/MainMenu";
 import { NewGame } from "./components/NewGame";
 import { phaseName } from "./components/PositionPanel";
 import { inTauri } from "./lib/backend";
-import { dateText, isLive, resultText } from "./lib/board";
+import { dateText, isLive, resignText, resultText } from "./lib/board";
 import { platform } from "./lib/platform";
 import { go, gotoInGame, openGame, refreshProviders, refreshSettings, resign, set, showCoach, start, toast, tryAgain, useStore, type Screen } from "./lib/store";
 import type { GameView as Game } from "./lib/types";
@@ -171,10 +171,10 @@ export default function App() {
       {open === "layers" && <LayersPopover onClose={() => setOpen(null)} />}
       <Suspense fallback={<div className="go-panes" />}>{views[screen.name]}</Suspense>
       {dialog === "newGame" && settings && <NewGame settings={settings} onClose={() => set({ dialog: null })} />}
-      {dialog === "resign" && (
+      {dialog === "resign" && game && (
         <Dialog title="Resign this game?" width={400} onClose={() => set({ dialog: null })}>
           <h1 className="go-title-2">Resign this game?</h1>
-          <p className="go-dim dialog-intro">Your opponent wins. You can still look at the game and review it.</p>
+          <p className="go-dim dialog-intro">{resignText(game)}</p>
           <div className="dialog-end">
             <button data-first className="go-btn go-btn-flat" onClick={() => set({ dialog: null })}>Play on</button>
             <button className="go-btn go-btn-destructive" onClick={() => { set({ dialog: null }); void resign(); }}>Resign</button>

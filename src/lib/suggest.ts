@@ -26,7 +26,7 @@ export function suggestions(view: GameView, coach?: CoachMode): string[] {
   const danger = quiet ? undefined : facts?.groups.find((g) => (g.status === "atari" || g.status === "weak") && (mine === null || g.color === mine));
   if (danger) out.push(mine === null ? `Can the ${danger.stones.length === 1 ? "stone" : "group"} at ${danger.stones[0]} be saved?` : `Can I still save ${danger.stones[0]}?`);
   // The first thing to ask about a game that is over is the game, not one position.
-  if (view.ended && view.kind === "play") out.push("Where did the game turn?", "What should I practise?");
+  if (view.ended && view.kind === "play") out.push("Where did the game turn?", view.twoPeople ? "What should each side practise?" : "What should I practise?");
   if (facts?.phase === "endgame") out.push("What does sente mean?", "Count the score with me");
   if (facts?.phase === "opening") out.push("Where are the big points?", "What is this opening about?");
   if (!isLive(view)) out.push("Which group is weakest?", "Explain the last 10 moves");

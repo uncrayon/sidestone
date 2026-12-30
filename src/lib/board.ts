@@ -163,21 +163,37 @@ export function dateText(date: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", year: "numeric", month: "long", ...(m[3] && { day: "numeric" }) }).format(day);
 }
 
-/** A game against the opponent that is still going on. */
-export const isLive = (view: GameView) => view.kind === "play" && !view.ended;
+/** A game played here that is still going on. */
+export const isLive = (view: Pick<GameView, "kind" | "ended">) => view.kind === "play" && !view.ended;
+
+/** Whether the side to move is a person at this computer. */
+export const mayPlay = (view: Pick<GameView, "twoPeople" | "toPlay" | "you">) => !!view.twoPeople || view.toPlay === view.you;
+
+/** "Anna (Black)", or just "Black" when there is no name that says more. */
+export function playerText({ info }: Pick<GameView, "info">, color: Color): string {
+  const name = info[color];
+  return name && name !== colorName(color) ? `${name} (${colorName(color)})` : colorName(color);
+}
+
+/** What giving up means. Of two people it is the one whose turn it is. */
+export const resignText = (view: Pick<GameView, "info" | "twoPeople" | "toPlay">) =>
+  view.twoPeople ? `${playerText(view, view.toPlay)} resigns and ${playerText(view, other(view.toPlay))} wins. You can still look at the game and review it.` : "Your opponent wins. You can still look at the game and review it.";
 
 /**
  * The stones to mark because they lost points. In a game of your own, "mistake" is always your stone; a bad
- * reply is a chance. The opponent may have answered already, so the stone before the last one counts too.
+ * reply is a chance. The opponent may have answered already, so the stone before the last one counts too. Two
+ * people both see the board, so either of the last two stones is somebody's mistake.
  */
-export function costly(view: Pick<GameView, "line" | "moveNumber" | "you" | "board" | "info" | "kind" | "ended">): { mistake: string | null; chance: string | null } {
+export function costly(view: Pick<GameView, "line" | "moveNumber" | "you" | "board" | "info" | "kind" | "ended" | "twoPeople">): { mistakes: string[]; chance: string | null } {
   const { size } = view.info;
   const bad = view.line.slice(Math.max(0, view.moveNumber - 2), view.moveNumber).reverse().filter((m) => {
     const at = toXY(m.point, size);
     return (m.verdict === "mistake" || m.verdict === "blunder") && at && view.board[at.y * size + at.x] !== ".";
   });
-  if (!(view.kind === "play" && !view.ended)) return { mistake: bad[0]?.point ?? null, chance: null };
-  return { mistake: bad.find((m) => m.color === view.you)?.point ?? null, chance: bad.find((m) => m.color !== view.you)?.point ?? null };
+  const points = (list: MoveItem[]) => list.map((m) => m.point);
+  if (!isLive(view)) return { mistakes: points(bad.slice(0, 1)), chance: null };
+  if (view.twoPeople) return { mistakes: points(bad), chance: null };
+  return { mistakes: points(bad.filter((m) => m.color === view.you).slice(0, 1)), chance: bad.find((m) => m.color !== view.you)?.point ?? null };
 }
 
 export interface Shown { territory: boolean; opportunities: boolean; danger: boolean; bestMoves: boolean }

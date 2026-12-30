@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/backend";
-import { isLive, rankText, toXY } from "../lib/board";
+import { colorName, isLive, rankText, toXY } from "../lib/board";
 import { canCheck, noVerdicts, shortLooks } from "../lib/engine";
 import { parseRich } from "../lib/rich";
-import { toast, useStore } from "../lib/store";
-import type { GameView, MoveItem, Review as Findings } from "../lib/types";
+import { set, toast, useStore } from "../lib/store";
+import type { Color, GameView, MoveItem, Review as Findings } from "../lib/types";
 import { Icon } from "../components/Icon";
 import { VerdictChip } from "../components/MoveNote";
 import { phaseName } from "../components/PositionPanel";
@@ -17,8 +17,9 @@ import "./views.css";
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
 /** Reads the review again as the analysis goes on: at most one request at a time, and never an older answer over a newer one. */
-function useReview(game: GameView | null) {
-  const [review, setReview] = useState<Findings | null>(null);
+function useReview(game: GameView | null, side: Color | null) {
+  // With the side it was made for: until the other one is here, the numbers on the page belong together.
+  const [found, setFound] = useState<{ review: Findings; side: Color | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const busy = useRef(false);
@@ -32,9 +33,9 @@ function useReview(game: GameView | null) {
       if (busy.current) return void (again.current = true);
       busy.current = true;
       try {
-        const next = await api.gameReview();
+        const next = await api.gameReview(side);
         if (!gone) {
-          setReview(next);
+          setFound({ review: next, side });
           setError(null);
         }
       } catch (e) {
@@ -54,8 +55,8 @@ function useReview(game: GameView | null) {
       busy.current = false;
       again.current = false;
     };
-  }, [id, game, tries]);
-  return { review, error, retry: () => setTries((t) => t + 1) };
+  }, [id, game, side, tries]);
+  return { review: found?.review ?? null, side: found?.side ?? null, error, retry: () => setTries((t) => t + 1) };
 }
 
 /** Text of a note. Points are only set off here: the board they belong to is one click away. */
@@ -73,10 +74,30 @@ function subtitle({ info, you, lineLength }: GameView): string {
   return [sides, sizeText(info.size), plural(lineLength, "move")].join(" · ");
 }
 
+/** Whose moves to look at. The person who played one of the sides sees only their own. */
+function Sides({ game }: { game: GameView }) {
+  const picked = useStore((s) => s.reviewSide);
+  const button = (side: Color) => {
+    const name = game.info[side] || colorName(side);
+    return (
+      <button type="button" aria-pressed={picked === side} title={name} aria-label={name === colorName(side) ? name : `${colorName(side)}, ${name}`} onClick={() => set({ reviewSide: side })}>
+        <i className={`go-stone go-stone-${side === "black" ? "b" : "w"}`} aria-hidden="true" /><span className="go-ellipsis">{name}</span>
+      </button>
+    );
+  };
+  return (
+    <span className="go-seg view-sides" role="group" aria-label="Whose moves to review">
+      <button type="button" aria-pressed={picked === null} onClick={() => set({ reviewSide: null })}>Both</button>
+      {button("black")}
+      {button("white")}
+    </span>
+  );
+}
+
 export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; onGoto: (moveNumber: number) => void; onTry: (moveNumber: number) => void }) {
   const game = useStore((s) => s.game);
   const engine = useStore((s) => s.engine);
-  const { review, error, retry } = useReview(game);
+  const { review, side, error, retry } = useReview(game, useStore((s) => s.reviewSide));
   const [saving, setSaving] = useState(false);
   useEscape(onBack);
 
@@ -101,12 +122,14 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
     setSaving(false);
   };
   const running = !!review && review.analysed < review.total;
+  const whose = game.you ?? side;
+  const counts = (m: MoveItem) => !whose || m.color === whose;
   // Moves that may be mistakes, and wait for the longer look that decides it.
-  const open = running ? game.line.filter((m) => m.checking && (!game.you || m.color === game.you)).length : 0;
+  const open = running ? game.line.filter((m) => m.checking && counts(m)).length : 0;
   const without = noVerdicts(engine);
   const noEngine = engine && !canCheck(engine);
   // Not while the engine works: more of them come and go then.
-  const short = review && (!running || noEngine) ? game.line.filter((m) => m.short && (!game.you || m.color === game.you)).length : 0;
+  const short = review && (!running || noEngine) ? game.line.filter((m) => m.short && counts(m)).length : 0;
   return (
     <main className="view-main view-page">
       <div className="view-review">
@@ -115,6 +138,7 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
             <h1 className="go-title-1">{review?.headline ?? "Review"}</h1>
             <span className="go-dim">{subtitle(game)}</span>
           </div>
+          {!game.you && <Sides game={game} />}
           {!game.saved && <button type="button" className="go-btn" disabled={saving} onClick={() => void save()}><Icon name="library" />Save to library</button>}
           <button type="button" className="go-btn go-btn-suggested" onClick={() => onGoto(0)}><Icon name="play" />Walk through the game</button>
         </div>
@@ -133,8 +157,8 @@ export default function Review({ onBack, onGoto, onTry }: { onBack: () => void; 
         ))}
         {review && (
           <>
-            <Turns line={game.line} review={review} onGoto={onGoto} />
-            {review.analysed > 0 && <Summary line={game.line} review={review} running={running} />}
+            <Turns line={game.line} review={review} side={game.you ? null : side} onGoto={onGoto} />
+            {review.analysed > 0 && <Summary line={game.you ? game.line : game.line.filter(counts)} review={review} running={running} />}
             <Again game={game} review={review} running={running} sure={short === 0} onGoto={onGoto} onTry={onTry} />
             {short > 0 && <p className="go-caption go-dim">{shortLooks(short, !noEngine)}</p>}
           </>
@@ -186,7 +210,7 @@ function Again({ game, review, running, sure, onGoto, onTry }: { game: GameView;
                 <BoardThumb board={board} size={size} label={`Position after move ${moveNumber}`} last={move && toXY(move.point, size)} />
               </button>
               <div className="go-row-text view-again-text">
-                <span className="view-again-head">{note.verdict && <VerdictChip verdict={note.verdict} loss={move?.loss} />}<b className="go-num">Move {moveNumber}{move && ` · ${move.point}`}</b></span>
+                <span className="view-again-head">{note.verdict && <VerdictChip verdict={note.verdict} loss={move?.loss} />}<b className="go-num">Move {moveNumber}{move && ` · ${game.you ? "" : `${colorName(move.color)} `}${move.point}`}</b></span>
                 <NoteText text={note.text} />
                 <span className="go-note-actions">
                   {/* While the game goes on, nothing else can be played on its board. */}

@@ -240,10 +240,10 @@ export function ModelsPage({ settings: s }: { settings: Settings }) {
         <p>{home ? "The model runs on this computer, so nothing below leaves it." : "Only when you ask a question, or when it rewords a note:"}</p>
         <ul className="view-sent">
           <li>Your question, and the last 4 questions with their answers</li>
-          <li>The board, whose turn it is, your colour and your level</li>
+          <li>The board, whose turn it is, your colour or that two people play each other here, and your level</li>
           <li>The last 16 moves with their marks, and the engine's facts about the position</li>
           <li>The coach's last 4 notes</li>
-          <li>For a game from a file: the players' names and ranks, the date, the event and the result</li>
+          <li>For a game from a file: the players' names and ranks, the date, the event and the result. Names you type for a game between two people are not sent</li>
           <li>What the model looks up in this game while it answers, such as an earlier move or a ladder</li>
         </ul>
         <p className="go-dim">To reword a note, only that note, the facts about the move and your level are sent. Comments in game files, your other games and files on this computer are never sent.</p>

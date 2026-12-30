@@ -90,9 +90,13 @@ it("marks a bad reply as a chance, and only the person's own stone as a mistake"
   const game = (line: MoveItem[], over: Partial<GameView> = {}) =>
     ({ kind: "play", ended: false, you: "black", moveNumber: line.length, line, info: { size: 9 }, board: "X".repeat(81), ...over }) as unknown as GameView;
   const theirs = [move("black", "C3", "good"), move("white", "E5", "blunder")];
-  expect(costly(game(theirs))).toEqual({ mistake: null, chance: "E5" });
-  expect(costly(game([move("black", "C3", "mistake"), move("white", "E5", "blunder")]))).toEqual({ mistake: "C3", chance: "E5" });
+  expect(costly(game(theirs))).toEqual({ mistakes: [], chance: "E5" });
+  expect(costly(game([move("black", "C3", "mistake"), move("white", "E5", "blunder")]))).toEqual({ mistakes: ["C3"], chance: "E5" });
   // In a record nobody is "you".
-  expect(costly(game(theirs, { kind: "record", you: null }))).toEqual({ mistake: "E5", chance: null });
-  expect(costly(game(theirs, { board: ".".repeat(81) }))).toEqual({ mistake: null, chance: null });
+  expect(costly(game(theirs, { kind: "record", you: null }))).toEqual({ mistakes: ["E5"], chance: null });
+  // Two people at one computer: both of the last two may be mistakes, and nobody's chance is pointed out.
+  const both = [move("black", "G7", "blunder"), move("black", "C3", "mistake"), move("white", "E5", "blunder")];
+  expect(costly(game(both, { twoPeople: true, you: null }))).toEqual({ mistakes: ["E5", "C3"], chance: null });
+  expect(costly(game(both, { twoPeople: true, you: null, ended: true }))).toEqual({ mistakes: ["E5"], chance: null });
+  expect(costly(game(theirs, { board: ".".repeat(81) }))).toEqual({ mistakes: [], chance: null });
 });

@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
-import { isLive } from "../lib/board";
-import { noVerdicts } from "../lib/engine";
+import { colorName, isLive } from "../lib/board";
+import { canCheck, noVerdicts } from "../lib/engine";
 import { ask, useStore } from "../lib/store";
 import type { CoachMode, GameView, ThreadEntry } from "../lib/types";
 import { Icon } from "./Icon";
@@ -44,14 +44,23 @@ const WAITING: Record<CoachMode, [play: string, record: string]> = {
   guided: ["Play your move. The coach points at areas and comments when your move has a point worth knowing.", "Step through the game. A note on each move appears here."],
 };
 
+/** To two people: they share this pane, so nobody is "you" alone. */
+const WAITING_TWO: Record<CoachMode, string> = {
+  quiet: "The coach stays quiet during this game. Ask a question at any time, or review the game at the end.",
+  mistakes: "Take turns on the board. The coach speaks up when a move of either side costs a lot.",
+  guided: "Take turns on the board. The coach points at areas and comments when a move has a point worth knowing.",
+};
+
 export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
   const hint = useStore((s) => s.hint);
   const without = useStore((s) => noVerdicts(s.engine));
+  const able = useStore((s) => canCheck(s.engine));
   const streamed = useStore((s) => s.deltas);
   const trying = useStore((s) => s.trying?.number);
   const ref = useRef<HTMLDivElement>(null);
   const seen = useRef<{ ids: Set<string>; node: number } | null>(null);
   const follow = useRef(true);
+  const tall = useRef(0);
 
   // In the order of the game: a question about an earlier move belongs next to that move.
   const entries = useMemo(() => [...view.thread].sort((a, b) => a.moveNumber - b.moveNumber), [view.thread]);
@@ -99,6 +108,11 @@ export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
     return () => room.disconnect();
   }, [streamed, last?.id, last?.kind === "answer" && last.status]);
 
+  const waiting = () => {
+    if (without && mode !== "quiet") return "The coach can't judge a move without the strong network. Hints and the score come from a quick look.";
+    if (!view.twoPeople || !isLive(view)) return WAITING[mode][isLive(view) ? 0 : 1];
+    return able || mode === "quiet" ? WAITING_TWO[mode] : "Take turns on the board. The coach can't judge a move without the engine, so it says nothing until that runs.";
+  };
   let question: string | null = null;
   const row = (e: ThreadEntry, i: number) => {
     if (e.kind === "question") question = e.text;
@@ -113,16 +127,20 @@ export function Thread({ view, mode }: { view: GameView; mode: CoachMode }) {
   };
   return (
     <div className="go-thread" ref={ref} role="log" aria-label="Notes and answers" tabIndex={0}
-      onScroll={(e) => (follow.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 60)}>
+      onScroll={({ currentTarget: box }) => {
+        // The room for the thread changed, as when longer suggestions take a second row. Nobody scrolled.
+        if (box.clientHeight !== tall.current) return void (tall.current = box.clientHeight);
+        follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      }}>
       {entries.slice(0, hintAfter).map(row)}
       {hint && (
         <>
-          <div className="go-divider">{isLive(view) ? `Your turn · move ${view.moveNumber + 1}` : `After move ${view.moveNumber}`}</div>
+          <div className="go-divider">{isLive(view) ? `${view.twoPeople ? `${colorName(view.toPlay)} to play` : "Your turn"} · move ${view.moveNumber + 1}` : `After move ${view.moveNumber}`}</div>
           <div data-id="hint" className="entry"><HintNote value={hint} moveNumber={view.moveNumber} /></div>
         </>
       )}
       {entries.slice(hintAfter).map((e, i) => row(e, i + hintAfter))}
-      {entries.length === 0 && !hint && <p className="go-dim empty-thread">{without && mode !== "quiet" ? "The coach can't judge a move without the strong network. Hints and the score come from a quick look." : WAITING[mode][isLive(view) ? 0 : 1]}</p>}
+      {entries.length === 0 && !hint && <p className="go-dim empty-thread">{waiting()}</p>}
     </div>
   );
 }

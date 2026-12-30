@@ -26,6 +26,48 @@ fn proof(before: (f64, f64), now: (f64, f64)) -> Proof {
     }
 }
 
+/// In a record, or when two people share the conversation, nobody knows who "you" is.
+#[test]
+fn a_sentence_about_you_has_to_be_true_for_either_side_when_nobody_is_you() {
+    let position = position();
+    let allowed = position.points().map(|p| p.gtp(19)).collect();
+    let proof = proof((12.9, 0.95), (3.7, 0.764));
+    let known = Known { position: &position, allowed: &allowed, proof: &proof, you: None };
+    for gone in [
+        "You are ahead by about 4 points.",
+        "You are behind by about 4 points.",
+        "You're winning.",
+        "Your opponent is ahead.",
+        "The opponent leads by 3.7 points.",
+        "They're ahead by 3.7 points.",
+        "The game is lost.",
+        "Your stone at C3 is in atari.",
+        "Your stones at Q15 and R15 are weak.",
+        "You lost about 9 points with S14.",
+        "Your chance is still 76%.",
+        "Your move at S14 cost you 9 points.",
+        "White is ahead by about 4 points.",
+        "White's stone at C3 is in atari.",
+    ] {
+        assert_eq!(check(gone, &known).removed, 1, "{gone}");
+    }
+    for stays in [
+        "Black is ahead by about 4 points.",
+        "White is behind, but not by much.",
+        "Black's stone at C3 is in atari.",
+        "Black lost about 9 points with S14.",
+        "Black's chance is still 76%.",
+        "White can press the opponent's stones at S14 and R14.",
+        "You can look at R16 first: both sides want it.",
+        "If you pass, White takes C3.",
+        "You asked about R16: it is the point both sides want.",
+        "S14 lost about 9 points.",
+        "When you are ahead, play simple moves. [[model]]",
+    ] {
+        assert_eq!(check(stays, &known).removed, 0, "{stays}");
+    }
+}
+
 #[test]
 fn true_sentences_stay_and_false_ones_go() {
     let position = position();

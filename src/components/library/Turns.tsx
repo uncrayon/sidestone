@@ -1,7 +1,7 @@
 import { useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { lead } from "../../lib/board";
 import { phaseName } from "../PositionPanel";
-import type { MoveItem, Review } from "../../lib/types";
+import type { Color, MoveItem, Review } from "../../lib/types";
 
 const LEAST = 10;
 /** One bad position late in the game must not flatten the rest. */
@@ -24,11 +24,11 @@ export function scoreLine(line: MoveItem[]): { path: string; top: number } {
 export const leadText = (score: number) => (lead(score) === "Even" ? "even" : `${score > 0 ? "Black" : "White"} leads by ${Math.abs(score).toFixed(1)}`);
 
 /** The whole game as one line, with its phases and its costly moves. Pointing at it reads a move; a click opens it. */
-export function Turns({ line, review, onGoto }: { line: MoveItem[]; review: Review; onGoto: (move: number) => void }) {
+export function Turns({ line, review, side, onGoto }: { line: MoveItem[]; review: Review; /** Whose costly moves are marked, or everybody's. */ side?: Color | null; onGoto: (move: number) => void }) {
   const [at, setAt] = useState<number | null>(null);
   const { path, top } = useMemo(() => scoreLine(line), [line]);
   const count = Math.max(1, line.length);
-  const marks = line.filter((m) => m.verdict === "mistake" || m.verdict === "blunder" || (m.verdict === "best" && m.key));
+  const marks = line.filter((m) => (!side || m.color === side) && (m.verdict === "mistake" || m.verdict === "blunder" || (m.verdict === "best" && m.key)));
   const say = (n: number | null) => {
     const m = n ? line[n - 1] : undefined;
     return m ? `Move ${m.number} · ${m.point} · ${m.scoreAfter === null ? "not analysed yet" : leadText(m.scoreAfter)}` : null;

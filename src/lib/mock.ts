@@ -1,6 +1,6 @@
 // A stand-in for the Rust side, for working on the interface in a plain browser. Loaded only by the
 // development server (see backend.ts). The two long games carry real KataGo output.
-// Open with ?at=98, ?at=230, ?game=shusaku, ?first or ?included to start somewhere else.
+// Open with ?at=98, ?at=230, ?game=shusaku, ?game=two, ?first or ?included to start somewhere else.
 import data from "./mock-data.json";
 import type { Backend } from "./backend";
 import { emptyBoard, groupAt, handicapPoints, lead, other, place, toPoint, toXY, type Stones } from "./board";
@@ -12,7 +12,7 @@ import type {
 type Turn = (typeof data.play.turns)[number];
 type Handler = (payload: never) => void;
 interface Node { parent: number; color: Color; point: string; board: Stones; ko: string | null; captured: { black: number; white: number }; next: number[]; depth: number; verdict: Verdict | null; loss: number | null; score: number | null; key: boolean }
-interface Game { id: string; kind: "play" | "record"; info: GameInfo; you: Color | null; opponent: string | null; nodes: Node[]; main: Set<number>; at: number; turns: Turn[]; thread: ThreadEntry[]; ended: boolean; result: string | null; saved: boolean }
+interface Game { id: string; kind: "play" | "record"; info: GameInfo; you: Color | null; twoPeople?: boolean; opponent: string | null; nodes: Node[]; main: Set<number>; at: number; turns: Turn[]; thread: ThreadEntry[]; ended: boolean; result: string | null; saved: boolean }
 
 const params = new URLSearchParams(location.search);
 const handlers = new Map<string, Set<Handler>>();
@@ -128,6 +128,22 @@ function playGame(at: number): Game {
   ];
   return g;
 }
+/** The same moves, played by two people at this computer. White's last one was answered before its check was done. */
+function twoGame(): Game {
+  const g = make("two", "play", twoInfo, data.play.moves, data.play.turns, 99);
+  Object.assign(g, { you: null, opponent: null, twoPeople: true });
+  judge(g, 57, "blunder", 13.4);
+  judge(g, 98, "mistake", 7.3);
+  judge(g, 99, "mistake", 9.2);
+  g.thread = [
+    { id: "t48", kind: "note", moveNumber: 48, canTakeBack: false, note: { moveNumber: 48, verdict: null, title: "The middle game has started", text: "The corners are settled and the groups have met. Each side should look after its own weak groups first, then lean on the other's.", sources: [{ kind: "engine", label: "KataGo · B+6.2" }] } },
+    { id: "t98", kind: "note", moveNumber: 98, canTakeBack: true, note: { ...S14, moveNumber: 98, title: `White played ${data.play.moves[97].slice(1)}`, text: "This move takes points White already had. It leaves the cut on the right side open for Black.", sources: [{ kind: "engine", label: "KataGo · B+5.6 to B+12.9" }] } },
+    { id: "t99", kind: "note", moveNumber: 99, canTakeBack: true, note: S14_TWO },
+  ];
+  return g;
+}
+const twoInfo = info({ black: "Anna", white: "Ben", blackRank: "", whiteRank: "" });
+const S14_TWO: Note = { ...S14, title: "Black played S14", text: "[[S14]] makes the right side solid, but it was already safe. It leaves a cutting point: Black's four stones there are not connected to the top." };
 const shusakuInfo = info({ black: "Yasuda Shusaku", white: "Inoue Gennan Inseki", blackRank: "4d", whiteRank: "8d", date: "1846-09-11", result: "B+2", komi: 0, assumed: ["rules"] });
 function shusakuGame(): Game {
   const g = make("shusaku", "record", shusakuInfo, data.shusaku.moves, data.shusaku.turns);
@@ -143,7 +159,7 @@ const ANSWERS = [
   { about: /./, sources: [{ kind: "engine" as const, label: "40 visits" }, { kind: "board" as const, label: "Read from the board" }], dropped: 0, text: "Look at which groups still need a move. A group that can be cut or surrounded comes before any open area.\n\n**Safety first, then size.** When everything is settled, take the largest border that is left. [[model]]" },
 ];
 
-let game: Game | null = params.has("first") || params.has("empty") ? null : params.get("game") === "shusaku" ? shusakuGame() : playGame(Number(params.get("at") ?? 99));
+let game: Game | null = params.has("first") || params.has("empty") ? null : params.get("game") === "shusaku" ? shusakuGame() : params.get("game") === "two" ? twoGame() : playGame(Number(params.get("at") ?? 99));
 let answering: { id: string; stop: boolean } | null = null;
 
 const phaseOf = (n: number, size: number): Phase => (n < size * 2.5 ? "opening" : n < size * 11.2 ? "middle" : "endgame");
@@ -205,7 +221,7 @@ function groupsOf(g: Game, a: Analysis | null): GroupFact[] {
     if (a && (a.ownership[i] > 0) !== (color === "black")) continue;
     out.push({ color, stones: stones.map(name), liberties: liberties.map(name), status: "atari", text: `${stones.length === 1 ? "This stone" : `These ${stones.length} stones`} can be captured at ${name(liberties[0])}.` });
   }
-  if (g.id === "play" && g.nodes[g.at].depth === 99) out.unshift({ color: "black", stones: ["R14", "R13", "S15", "S14"], liberties: ["R16"], status: "weak", text: "Your four stones on the right lose their link to the top if White plays R16." });
+  if ((g.id === "play" || g.id === "two") && g.nodes[g.at].depth === 99) out.unshift({ color: "black", stones: ["R14", "R13", "S15", "S14"], liberties: ["R16"], status: "weak", text: `${g.you ? "Your" : "Black's"} four stones on the right lose their link to the top if White plays R16.` });
   return out;
 }
 function factsOf(g: Game, a: Analysis | null): PositionFacts {
@@ -246,7 +262,7 @@ function view(g: Game): GameView {
     return { node: i, number: m.depth, color: m.color, point: m.point, verdict: m.verdict ?? (m.score === null ? null : "good"), loss: m.loss, scoreAfter: m.score, key: m.key };
   });
   return structuredClone({
-    id: g.id, kind: g.kind, saved: g.saved, info: g.info, you: g.you, opponent: g.opponent, node: g.at, moveNumber: n.depth, lineLength: line.length,
+    id: g.id, kind: g.kind, saved: g.saved, info: g.info, you: g.you, twoPeople: !!g.twoPeople, opponent: g.opponent, node: g.at, moveNumber: n.depth, lineLength: line.length,
     board: n.board, toPlay: toPlay(g), lastMove: g.at ? n.point : null, koPoint: n.ko, captures: n.captured, line, variation: !g.main.has(g.at),
     analysis: a, facts: factsOf(g, a), thinking, ended: g.ended, result: g.result, thread: g.thread, revision: ++revision,
   });
@@ -286,7 +302,7 @@ const hints: Record<HintStep, (g: Game) => Hint> = {
     const area = view(g).facts!.opportunities[0] ?? null;
     return { step: "area", area, point: null, pv: [], sources: [], text: area ? `Look at the **${area.name.toLowerCase()}** first. ${g.nodes[g.at].depth === 98 ? "There is one empty point that decides whether your stones there are one group or two." : "It is worth more than anything else on the board."}` : "Nothing stands out here. Any sound move will do." };
   },
-  idea: (g) => ({ ...hints.area(g), step: "idea", text: "Ask what your opponent would play there. If their move splits or shrinks your stones, take that point yourself." }),
+  idea: (g) => ({ ...hints.area(g), step: "idea", text: g.you ? "Ask what your opponent would play there. If their move splits or shrinks your stones, take that point yourself." : `Ask what ${toPlay(g) === "black" ? "White" : "Black"} would play there. A move that splits or shrinks a group is often the point for both sides.` }),
   move: (g) => {
     const a = analysisOf(g);
     const c = a?.candidates[0];
@@ -300,12 +316,14 @@ const thumb = (moves: string[], size: number, upTo: number) => {
   for (const m of moves.slice(0, upTo)) board = place(board, size, m[0] === "B" ? "black" : "white", m.slice(1))?.board ?? board;
   return board;
 };
+const twoShelf: LibraryGame = { id: "two", shelf: "local", info: twoInfo, moves: 99, added: "2026-12-29", collection: null, thumb: thumb(data.play.moves, 19, 99), analysed: true, unfinished: true };
 let shelf: LibraryGame[] = [
-  { id: "play", shelf: "local", info: info({}), moves: 99, added: "2026-12-28", collection: null, thumb: thumb(data.play.moves, 19, 99), analysed: true },
-  { id: "bot9", shelf: "local", info: info({ size: 9, date: "2026-12-22", result: "B+R", whiteRank: "15k" }), moves: 36, added: "2026-12-22", collection: "To study", thumb: thumb(data.bot9.moves, 9, 36), analysed: true },
-  { id: "shusaku", shelf: "downloaded", info: shusakuInfo, moves: 325, added: "2026-12-27", collection: "Shusaku", thumb: thumb(data.shusaku.moves, 19, 60), analysed: true },
-  { id: "shusaku128", shelf: "downloaded", info: { ...shusakuInfo, date: "1846-09-19", result: "B+R" }, moves: 197, added: "2026-12-27", collection: "Shusaku", thumb: thumb(data.shusaku128.moves, 19, 60), analysed: false },
-  { id: "nine", shelf: "downloaded", info: info({ black: "Izumo Tetsuya", white: "Yamada Shiho", blackRank: "3p", whiteRank: "1p", size: 9, komi: 5.5, date: "1988-01-09", event: "Mini-Go", result: "W+T" }), moves: 50, added: "2026-12-26", collection: "9×9 professional games", thumb: thumb(data.nine.moves, 9, 50), analysed: false },
+  ...(params.get("game") === "two" ? [twoShelf] : []),
+  { id: "play", shelf: "local", info: info({}), moves: 99, added: "2026-12-28", collection: null, thumb: thumb(data.play.moves, 19, 99), analysed: true, unfinished: true },
+  { id: "bot9", shelf: "local", info: info({ size: 9, date: "2026-12-22", result: "B+R", whiteRank: "15k" }), moves: 36, added: "2026-12-22", collection: "To study", thumb: thumb(data.bot9.moves, 9, 36), analysed: true, unfinished: false },
+  { id: "shusaku", shelf: "downloaded", info: shusakuInfo, moves: 325, added: "2026-12-27", collection: "Shusaku", thumb: thumb(data.shusaku.moves, 19, 60), analysed: true, unfinished: false },
+  { id: "shusaku128", shelf: "downloaded", info: { ...shusakuInfo, date: "1846-09-19", result: "B+R" }, moves: 197, added: "2026-12-27", collection: "Shusaku", thumb: thumb(data.shusaku128.moves, 19, 60), analysed: false, unfinished: false },
+  { id: "nine", shelf: "downloaded", info: info({ black: "Izumo Tetsuya", white: "Yamada Shiho", blackRank: "3p", whiteRank: "1p", size: 9, komi: 5.5, date: "1988-01-09", event: "Mini-Go", result: "W+T" }), moves: 50, added: "2026-12-26", collection: "9×9 professional games", thumb: thumb(data.nine.moves, 9, 50), analysed: false, unfinished: false },
 ];
 function listGames(q: LibraryQuery): LibraryPage {
   const text = q.text.trim().toLowerCase();
@@ -316,6 +334,7 @@ function listGames(q: LibraryQuery): LibraryPage {
 function openGame(id: string): Game {
   if (id === "play") return playGame(99);
   if (id === "shusaku") return shusakuGame();
+  if (id === "two") return twoGame();
   const found = shelf.find((g) => g.id === id);
   if (!found) throw "That game is no longer in the library.";
   const moves = id === "shusaku128" ? data.shusaku128.moves : id === "bot9" ? data.bot9.moves : data.nine.moves;
@@ -352,10 +371,38 @@ async function download(id: string, total: number, done: () => void) {
   send({ done: total, state: "done" });
 }
 
+/** The look back at a game of two people, at one side or at both. */
+function reviewTwo(g: Game, side: Color | null): Review {
+  const line = path(g).map((i) => g.nodes[i]);
+  const mine = line.filter((n) => !side || n.color === side);
+  const bad = mine.filter((n) => n.verdict === "mistake" || n.verdict === "blunder").sort((a, b) => (b.loss ?? 0) - (a.loss ?? 0));
+  const cost = Math.round(bad.reduce((sum, n) => sum + (n.loss ?? 0), 0));
+  const whose = side && `${side === "black" ? "Black" : "White"}'s`;
+  const lost = (from: number, to: number) => bad.filter((n) => n.depth >= from && n.depth <= to).reduce((sum, n) => sum + (n.loss ?? 0), 0);
+  const note = (n: Node): Note => {
+    const said = g.thread.find((t) => t.kind === "note" && t.moveNumber === n.depth && t.note.verdict !== null);
+    return said?.kind === "note" ? said.note : { moveNumber: n.depth, verdict: n.verdict, title: `${n.color === "black" ? "Black" : "White"} played ${n.point}`, text: `[[${n.point}]] touches no other stone. The largest open area was on the other side of the board.`, sources: [{ kind: "engine", label: `KataGo · ${Math.round(n.loss ?? 0)} points` }] };
+  };
+  return {
+    headline: bad.length === 0 ? (whose ? `No mistakes found in ${whose} moves.` : "No large mistakes found.") : whose ? `${bad.length === 1 ? "One" : "Two"} of ${whose} moves cost ${cost} points${bad.length === 1 ? "" : ", all in the middle game"}.` : `Three moves cost ${cost} points, all in the middle game.`,
+    analysed: mine.length, total: mine.length, practise: bad.length > 1 ? { title: "Urgent before big", text: "The point that was needed was also the other side's best next move. Ask first where both sides want to play." } : null,
+    phases: line.length < 48 ? [{ phase: "opening", from: 1, to: line.length, lost: lost(1, line.length) }] : [{ phase: "opening", from: 1, to: 47, lost: lost(1, 47) }, { phase: "middle", from: 48, to: line.length, lost: lost(48, line.length) }],
+    moves: bad.map((n) => ({ moveNumber: n.depth, board: n.board, note: note(n) })),
+  };
+}
+
 const commands: Record<string, (a: never) => unknown> = {
   game_current: () => game && view(game),
   game_prepare: () => null,
   game_new: ({ options: o }: { options: NewGame }) => {
+    if (o.names) {
+      const name = (typed: string, color: string) => typed.replace(/\s+/g, " ").trim().slice(0, 30) || color;
+      game = make(uid(), "play", info({ black: name(o.names.black, "Black"), white: name(o.names.white, "White"), blackRank: "", whiteRank: "", size: o.size, komi: o.komi, handicap: o.handicap, rules: o.rules }), [], []);
+      Object.assign(game, { you: null, twoPeople: true, opponent: null, saved: false });
+      settings = { ...settings, coach: o.coach };
+      return view(game);
+    }
+    if (engine.state === "missing") throw "There is no opponent yet: the engine is not installed. Install it in Settings, under Engine.";
     const you = o.you === "random" ? (Math.random() < 0.5 ? "black" : "white") : o.you;
     const rank = o.opponentRank;
     game = make(uid(), "play", info({ [you === "black" ? "whiteRank" : "blackRank"]: rank, black: you === "black" ? "You" : "Sidestone", white: you === "black" ? "Sidestone" : "You", ...(you === "white" ? { whiteRank: "12k" } : {}), size: o.size, komi: o.komi, handicap: o.handicap, rules: o.rules }), [], []);
@@ -367,7 +414,7 @@ const commands: Record<string, (a: never) => unknown> = {
   game_open: ({ id }: { id: string }) => view((game = openGame(id))),
   game_play: ({ point }: { point: string }) => {
     const g = need();
-    if (g.kind === "play" && !g.ended && toPlay(g) !== g.you) throw "Wait for the other player's move.";
+    if (g.kind === "play" && !g.ended && !g.twoPeople && toPlay(g) !== g.you) throw "Wait for the other player's move.";
     const n = append(g, g.at, toPlay(g), point);
     if (n === null) throw point === g.nodes[g.at].ko ? "Ko: play somewhere else first, then you may take back." : "That point is not free to play.";
     const passed = point === "pass" && g.nodes[g.at].point === "pass" && g.at > 0;
@@ -377,14 +424,20 @@ const commands: Record<string, (a: never) => unknown> = {
       if (passed) Object.assign(g, { ended: true, result: "W+1.5" });
       else {
         if (g.id === "play" && point === "S14") g.thread.push({ id: uid(), kind: "note", moveNumber: g.nodes[n].depth, note: S14, canTakeBack: true });
-        void reply(g);
+        if (!g.twoPeople) void reply(g);
+        else if (point === "pass") {
+          const [who, them] = g.nodes[n].color === "black" ? ["Black", "White"] : ["White", "Black"];
+          g.thread.push({ id: uid(), kind: "note", moveNumber: g.nodes[n].depth, canTakeBack: false, note: { moveNumber: g.nodes[n].depth, verdict: null, title: `${who} passed`, text: `If ${them} passes too, the game ends and is counted. If not, ${them} plays on.`, sources: [] } });
+        }
       }
     }
     return view(g);
   },
-  game_undo: () => {
+  game_undo: ({ node, last }: { node?: number; last?: number } = {}) => {
     const g = need();
-    const steps = toPlay(g) === g.you ? 2 : 1;
+    if (g.twoPeople) g.at = Math.max(...g.main);
+    if (node !== undefined && (last !== g.at || (node !== last && g.nodes[g.at].parent !== node))) throw "The game has gone on since then, so nothing was taken back.";
+    const steps = g.twoPeople ? (node === undefined || node === last ? 1 : 2) : toPlay(g) === g.you ? 2 : 1;
     for (let i = 0; i < steps && g.at > 0; i++) {
       const gone = g.at;
       g.at = g.nodes[gone].parent;
@@ -392,10 +445,12 @@ const commands: Record<string, (a: never) => unknown> = {
       g.main.delete(gone);
     }
     g.thread = g.thread.filter((t) => t.moveNumber <= g.nodes[g.at].depth);
+    // The two newest moves can go, as in game.rs.
+    if (g.twoPeople) for (const t of g.thread) if (t.kind === "note") t.canTakeBack = t.note.verdict !== null && t.moveNumber > g.nodes[g.at].depth - 2;
     thinking = false;
     return view(g);
   },
-  game_resign: () => view(Object.assign(need(), { ended: true, result: need().you === "black" ? "W+R" : "B+R" })),
+  game_resign: () => view(Object.assign(need(), { ended: true, result: (need().you ?? toPlay(need())) === "black" ? "W+R" : "B+R" })),
   game_goto: ({ node }: { node: number }) => view(Object.assign(need(), { at: node })),
   game_step: ({ by }: { by: number }) => {
     const g = need();
@@ -416,7 +471,7 @@ const commands: Record<string, (a: never) => unknown> = {
     return hints.move({ ...g, at: path(g)[moveNumber - 2] ?? 0 });
   },
   game_save: () => (Object.assign(need(), { saved: true }), changed(), need().id),
-  game_review: (): Review => ({
+  game_review: ({ side }: { side: Color | null }): Review => (need().twoPeople ? reviewTwo(need(), side) : {
     headline: "White won by 1.5", analysed: 230, total: 230, practise: { title: "Urgent before big", text: "A larger point was open both times." },
     phases: [{ phase: "opening", from: 1, to: 47, lost: 3 }, { phase: "middle", from: 48, to: 213, lost: 15 }, { phase: "endgame", from: 214, to: 230, lost: 2 }],
     moves: [

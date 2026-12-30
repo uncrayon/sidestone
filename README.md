@@ -16,6 +16,9 @@ It is made for people who play a little, or who are coming back to the game. The
 
 - **Play** on 9×9, 13×13 or 19×19 against an opponent that plays like people of a rank you choose, from 20 kyu to 9 dan,
   or against the engine at full strength. With handicap, and with Japanese or Chinese rules.
+- **Play with another person** at the same computer. You take turns, and the coach speaks about the moves of both sides.
+  The hints, the territory, the questions and the review work as in any other game. In the review you choose one side or
+  both. You can start such a game before the engine is installed.
 - **Hear about mistakes.** When a move costs too much, the coach tells you what went wrong. You can take the move back,
   ask for the better move, or play on. You choose how much the coach says and what counts as a mistake.
 - **Get hints in three steps:** where to look, then the idea, then the move.
@@ -33,6 +36,7 @@ It is made for people who play a little, or who are coming back to the game. The
 
 - **Not signed for Windows.** Windows warns you before it opens the installer. The Mac app is signed and notarized.
 - **Hardly tested on Windows and macOS.** The automated tests pass there, but so far it has only been used on Linux.
+- **No play over the internet.** Two people share one computer. The app does not connect you with players elsewhere.
 - **No updates by itself.** Look at the releases page for a newer version.
 - **No live mode.** Following a game while it is played is only an idea. The app refuses games that are still being
   played on OGS, because help from an engine during a game is cheating.
@@ -118,7 +122,7 @@ files on your computer, and KataGo runs there too. These are the times when some
 
 | When | Who gets it | What they get |
 | --- | --- | --- |
-| You ask a question | the model you chose | your question, your level, the board and recent moves, the engine's facts, recent notes and answers, and the names, event and result in the game record. The model can look up other moves of the open game |
+| You ask a question | the model you chose | your question, your level, the board and recent moves, the engine's facts, recent notes and answers, and the names, event and result in the game record. The names you type for a game of two people are not sent. The model can look up other moves of the open game |
 | The coach writes a note, **if a model is chosen** | the model you chose | the note, the facts about that move and your level, to reword it. **This happens without a question.** You can turn it off in Settings |
 | The app starts, or you open the model settings | Claude Code or Codex, if installed | whether you are signed in and which models you have. These programs may contact their makers |
 | You save an API key | that provider | the key, to check it and list the models |

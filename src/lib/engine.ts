@@ -24,6 +24,16 @@ export const noVerdicts = (engine: EngineStatus | null): string | null =>
 /** Whether a check of a move can still come. Not when the strong network is missing or has failed. */
 export const canCheck = (engine: EngineStatus | null) => engine?.checkedAvailable !== false && engine?.state !== "failed" && engine?.state !== "missing";
 
+/** What a game of two people has to do without for now. They can play all the same. */
+export function goesWithout(engine: EngineStatus | null): string | null {
+  switch (engine?.state) {
+    case "missing": return "The engine is not installed. You can play without it, but there will be no score, no territory and no notes on mistakes, and hints see only stones in atari. Add it in Settings at any time, also during the game.";
+    case "failed": return "The engine does not run. You can play without it, but until it runs again there will be no score, no territory and no notes on mistakes, and hints see only stones in atari. Settings say what is wrong.";
+    case "starting": case "tuning": return "The engine is still getting ready. You can start now: the score and the notes on mistakes come as soon as it runs.";
+  }
+  return engine?.checkedAvailable === false ? "The score and the territory will be there, but no notes on mistakes: those need the strong network. Add it in Settings at any time." : null;
+}
+
 /** What a review says about the moves that only had a short look. */
 export const shortLooks = (n: number, able: boolean) =>
   `${n} ${n === 1 ? "move" : "moves"} got a short look only, because the light way is in use. It can miss a mistake, also a large one.${able ? " Go to a move to have it checked in full." : ""}`;

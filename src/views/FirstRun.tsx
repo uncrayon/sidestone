@@ -102,7 +102,7 @@ function Engine({ title }: { title: Title }) {
   return (
     <>
       <h1 ref={title} tabIndex={-1} className="go-title-1">The engine judges the moves</h1>
-      <p className="view-first-text">KataGo is a strong Go program that runs on this computer. The coach needs it to find mistakes, and to play against you. {included ? "It came with Sidestone and already draws the score and the territory. To judge your moves it needs the strong network, and to play like a person the human one." : "Without it you can still open, replay and save games."}</p>
+      <p className="view-first-text">KataGo is a strong Go program that runs on this computer. The coach needs it to find mistakes, and to play against you. {included ? "It came with Sidestone and already draws the score and the territory. To judge your moves it needs the strong network, and to play like a person the human one." : "Without it you can still open, replay and save games, and play against another person at this computer."}</p>
       {waiting.length > 0 && (
         <div className="view-install">
           <span className="go-spacer"><b>Recommended for this computer</b><small className="go-dim">{bytesText(bytes)} to download. You can go on while it runs.</small></span>

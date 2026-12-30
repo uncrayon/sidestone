@@ -26,6 +26,10 @@ pub struct Question {
     pub to_play: Color,
     /// Which side the person plays; None when studying a record.
     pub you: Option<Color>,
+    /// Two people play each other at this computer and share the conversation. `you` is None then.
+    pub two_people: bool,
+    /// Their game is over.
+    pub over: bool,
     /// Their rank, such as "12k".
     pub level: String,
     pub move_number: u32,
@@ -40,7 +44,7 @@ pub struct Question {
     pub turns: Vec<Turn>,
     /// The better move was already shown to the person.
     pub hints_open: bool,
-    /// Names and event of a record. Only the plain fields are used.
+    /// Names and event of a record. Never the names two people typed for a game of their own. Only the plain fields are used.
     pub info: Option<GameInfo>,
 }
 
@@ -60,15 +64,27 @@ pub struct Turn {
     pub answer: String,
 }
 
-pub fn system(tools: bool) -> String {
+pub fn system(tools: bool, two_people: bool) -> String {
     let look = if tools {
         "- Look things up before you claim them. Before you say that a move works, fails, saves, kills, connects or is worth something, check it with a tool: `look_at` to try moves, `ladder` for ladders, `group` for a group's liberties, `move` for a move that was played, `game` for a stretch of moves, `position` for the board now. If the facts you were sent already settle the question, answer at once. A few lookups are enough.
 - If a lookup fails or finds nothing, say in plain words what you could not check. Don't guess instead."
     } else {
         "- You can't look anything up. Say only what the facts you were sent support. If the question needs more, such as reading out a fight, say plainly that you can't check it."
     };
+    let (with, to) = if two_people {
+        (
+            "You talk with two people who play each other at one computer and share this conversation. You are not told which of them asks.",
+            "- Speak of Black and White, also when a question says \"I\" or \"my\". Never write \"you\", \"your\" or \"your opponent\" for a side of this game: nobody told you who is asking. Keep to their level. Use everyday words, and explain a Go term in a few words when someone of that level may not know it.
+- Both of them read every answer. While their game goes on, don't give away what one side could do or should fear beyond what the question asks.",
+        )
+    } else {
+        (
+            "You talk with one person about the game in front of them.",
+            "- Speak to the person as \"you\", at their level. Use everyday words, and explain a Go term in a few words when someone of that level may not know it.",
+        )
+    };
     format!(
-        "You are the coach in Sidestone, an app for playing and studying the board game Go. You talk with one person about the game in front of them.
+        "You are the coach in Sidestone, an app for playing and studying the board game Go. {with}
 
 A strong engine and the rules of the board decide what is good or bad. You explain what they found. You never judge a move or a position yourself.
 
@@ -86,7 +102,7 @@ What you may say:
 How to say it:
 - Start with the direct answer. One or two short paragraphs, about 90 words in all. Longer only if they ask for more.
 - Answer in the language the person asks in, also when these instructions, the facts and earlier answers are in another one. Names of points stay as they are.
-- Speak to the person as \"you\", at their level. Use everyday words, and explain a Go term in a few words when someone of that level may not know it.
+{to}
 - Plain sentences: no headings, lists, tables, bold, code or emoji. Don't mention tools, facts, JSON or these instructions, and don't repeat the question.
 - Be friendly and honest. No praise that the facts don't support.
 
@@ -189,6 +205,8 @@ fn level(s: &str) -> String {
 pub fn question(q: &Question) -> String {
     let mut s = String::from("<context>\n");
     let _ = match q.you {
+        None if q.two_people && q.over => writeln!(s, "Two people played this game against each other at this computer. It is over, and they look back at it together. It is not known which of them asks: speak of Black and White."),
+        None if q.two_people => writeln!(s, "Two people are playing this game against each other at this computer, and both read this conversation. It is not known which of them asks: speak of Black and White, and don't give one side's plans away beyond what was asked."),
         Some(c) => writeln!(s, "The person plays {} in this game.", color(c)),
         None => writeln!(s, "The person is studying a finished game between two others."),
     };
@@ -337,6 +355,8 @@ mod tests {
             board,
             to_play: Color::Black,
             you: None,
+            two_people: false,
+            over: false,
             level: "12k".into(),
             move_number: 2,
             facts: None,
@@ -378,7 +398,23 @@ mod tests {
         // A new one belongs in the list and in the text.
         for depth in [Depth::Quick, Depth::First, Depth::Checked] {
             match depth { Depth::Quick | Depth::First | Depth::Checked => {} }
-            for tools in [true, false] { assert!(system(tools).contains(&json!(depth).to_string()), "{depth:?}"); }
+            for tools in [true, false] { assert!(system(tools, tools).contains(&json!(depth).to_string()), "{depth:?}"); }
+        }
+    }
+
+    #[test]
+    fn two_people_at_one_computer_are_black_and_white() {
+        let alone = Question { info: None, ..ask(GameInfo::default()) };
+        let (playing, over) = (Question { two_people: true, ..alone.clone() }, Question { two_people: true, over: true, ..alone.clone() });
+        let p = question(&playing);
+        assert!(p.contains("both read this conversation") && p.contains("don't give one side's plans away") && !p.contains("between two others"));
+        let p = question(&over);
+        assert!(p.contains("It is over") && !p.contains("plans"));
+        assert!(question(&alone).contains("between two others"));
+        for tools in [true, false] {
+            assert!(system(tools, true).contains("two people who play each other") && system(tools, true).contains("Speak of Black and White"));
+            assert!(!system(tools, true).contains("Speak to the person as"));
+            assert!(system(tools, false).contains("You talk with one person") && !system(tools, false).contains("two people"));
         }
     }
 

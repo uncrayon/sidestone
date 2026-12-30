@@ -42,6 +42,8 @@ fn question(text: &str) -> Question {
         board: board.into_iter().collect(),
         to_play: Color::Black,
         you: Some(Color::Black),
+        two_people: false,
+        over: false,
         level: "12k".into(),
         move_number: 6,
         facts: None,

@@ -27,12 +27,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
 CREATE TABLE game(
     n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, shelf INTEGER NOT NULL, size INTEGER NOT NULL,
     moves INTEGER NOT NULL, added INTEGER NOT NULL, date TEXT NOT NULL, hash TEXT NOT NULL,
-    source TEXT, analysed INTEGER NOT NULL, stamp TEXT, search TEXT NOT NULL);
+    source TEXT, analysed INTEGER NOT NULL, played INTEGER NOT NULL, stamp TEXT, search TEXT NOT NULL);
 CREATE INDEX game_order ON game(added DESC, date, n);
 CREATE INDEX game_shelf ON game(shelf, added DESC, date, n);
 CREATE INDEX game_hash ON game(hash);
@@ -72,6 +72,9 @@ pub struct LibraryGame {
     pub thumb: String,
     /// All its moves have been checked by the strong network.
     pub analysed: bool,
+    /// A game played here, against the engine or by two people, that can still be played on or
+    /// waits for its count. The names in a file prove nothing.
+    pub unfinished: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -119,7 +122,20 @@ impl Sidecar {
         nodes.extend(self.thread["firstLooks"].as_array().filter(|_| light).into_iter().flatten().map(|look| look[0].to_string()));
         nodes.len() as u32
     }
+
+    /// A game played here, unlike a record.
+    fn played(&self) -> bool {
+        self.thread["player"].is_object()
+    }
+
+    fn about(&self) -> About {
+        About { checked: self.checked(), played: self.played() }
+    }
 }
+
+/// What the index takes from the notes of a game.
+#[derive(Debug, Clone, Copy, Default)]
+struct About { checked: u32, played: bool }
 
 /// What came of adding a game from outside.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,7 +281,7 @@ impl Library {
         let mut db = lock(&self.write);
         let stamp = self.write_game(&id, tree, true)?;
         let tx = db.transaction().map_err(index_error)?;
-        put_own(&tx, &id, &row, now(), &stamp, self.checked()(&id)).map_err(index_error)?;
+        put_own(&tx, &id, &row, now(), &stamp, self.noted()(&id)).map_err(index_error)?;
         tx.commit().map_err(index_error)?;
         Ok(id)
     }
@@ -277,7 +293,7 @@ impl Library {
         let mut db = lock(&self.write);
         let tx = db.transaction().map_err(index_error)?;
         let mut done = vec![];
-        let (now, checked) = (now(), self.checked());
+        let (now, noted) = (now(), self.noted());
         for (tree, row) in trees.iter().zip(rows) {
             let there = tx
                 .prepare_cached("SELECT id FROM game WHERE hash = ? AND shelf = ?")
@@ -289,7 +305,7 @@ impl Library {
             }
             let id = id_of(shelf, &row.hash);
             let stamp = self.write_game(&id, tree, false)?;
-            put_own(&tx, &id, &row, now, &stamp, checked(&id)).map_err(index_error)?;
+            put_own(&tx, &id, &row, now, &stamp, noted(&id)).map_err(index_error)?;
             done.push(Added::New(id));
         }
         tx.commit().map_err(index_error)?;
@@ -348,7 +364,8 @@ impl Library {
         let bytes = serde_json::to_vec(sidecar).map_err(|e| e.to_string())?;
         let db = lock(&self.write);
         write_atomic(&self.notes_path(id), &bytes, true).map_err(|e| format!("Could not save the notes: {e}"))?;
-        db.execute("UPDATE game SET analysed = moves > 0 AND ? >= moves WHERE id = ?", params![sidecar.checked(), id]).map_err(index_error)?;
+        let about = sidecar.about();
+        db.execute("UPDATE game SET analysed = moves > 0 AND ? >= moves, played = ? WHERE id = ?", params![about.checked, about.played, id]).map_err(index_error)?;
         Ok(())
     }
 
@@ -397,7 +414,7 @@ impl Library {
         let path = self.collection_path(key, "sgf");
         let tx = db.transaction().map_err(index_error)?;
         let stamp = stamp(file).map_err(|e| format!("Could not read the collection: {e}"))?;
-        put_collection(&tx, key, about, &stamp, games, self.checked()).map_err(index_error)?;
+        put_collection(&tx, key, about, &stamp, games, self.noted()).map_err(index_error)?;
         // From here until the commit nobody may read, or they would look in the new file with
         // places of the old one.
         let _reading = lock(&self.read);
@@ -434,10 +451,10 @@ impl Library {
             .map_err(|e| format!("Could not save the game: {e}"))
     }
 
-    /// Tells how many positions of a game are checked. Looks in the notes folder once, not once per game.
-    fn checked(&self) -> impl Fn(&str) -> u32 {
+    /// Tells what the notes of a game say about it. Looks in the notes folder once, not once per game.
+    fn noted(&self) -> impl Fn(&str) -> About {
         let noted: HashSet<String> = files_in(&self.dir.join("notes"), "json").into_iter().map(|(id, _)| id).collect();
-        move |id| if noted.contains(id) { self.sidecar(id).ok().flatten().map_or(0, |s| s.checked()) } else { 0 }
+        move |id| if noted.contains(id) { self.sidecar(id).ok().flatten().map(|s| s.about()).unwrap_or_default() } else { About::default() }
     }
 
     /// Makes the index say what the files say.
@@ -452,14 +469,14 @@ impl Library {
             if indexed.remove(&key).as_ref() != Some(&stamp) {
                 let about = self.collection_file(&key)?.unwrap_or_else(|| CollectionFile { name: key.clone(), ..Default::default() });
                 let games = read_collection(&path, &about.removed)?;
-                put_collection(&tx, &key, &about, &stamp, &games, self.checked()).map_err(index_error)?;
+                put_collection(&tx, &key, &about, &stamp, &games, self.noted()).map_err(index_error)?;
             }
         }
         for key in indexed.keys() {
             drop_collection(&tx, key).map_err(index_error)?;
         }
 
-        let checked = self.checked();
+        let noted = self.noted();
         let mut indexed = known("SELECT id, stamp FROM game WHERE stamp IS NOT NULL").map_err(index_error)?;
         for (id, path) in files_in(&self.dir.join("games"), "sgf") {
             let Ok(stamp) = stamp(&path) else { continue };
@@ -468,7 +485,7 @@ impl Library {
             }
             // One damaged file must not close the library.
             let Some(tree) = read_bounded(&path).ok().and_then(|b| Tree::parse(&b).ok()) else { continue };
-            put_own(&tx, &id, &Row::of(&tree), changed(&path), &stamp, checked(&id)).map_err(index_error)?;
+            put_own(&tx, &id, &Row::of(&tree), changed(&path), &stamp, noted(&id)).map_err(index_error)?;
         }
         for id in indexed.keys() {
             tx.execute("UPDATE game SET stamp = NULL WHERE id = ?", [id]).map_err(index_error)?;
@@ -541,20 +558,22 @@ impl Row {
     }
 }
 
-const CARD: &str = "id, shelf, moves, added, analysed, info, thumb, size,
+const CARD: &str = "id, shelf, moves, added, analysed, played, info, thumb, size,
     (SELECT name FROM member JOIN collection USING(c) WHERE member.n = game.n ORDER BY key = 'games' LIMIT 1)";
 
 fn read_card(r: &rusqlite::Row) -> rusqlite::Result<LibraryGame> {
-    let size: u8 = r.get(7)?;
+    let size: u8 = r.get(8)?;
+    let info: GameInfo = serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
     Ok(LibraryGame {
         id: r.get(0)?,
         shelf: if r.get::<_, i64>(1)? == 0 { Shelf::Local } else { Shelf::Downloaded },
         moves: r.get(2)?,
         added: iso_time(r.get(3)?),
         analysed: r.get(4)?,
-        info: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
-        thumb: unpack_board(&r.get::<_, Vec<u8>>(6)?, usize::from(size) * usize::from(size)),
-        collection: r.get(8)?,
+        unfinished: r.get::<_, bool>(5)? && info.result.is_empty(),
+        info,
+        thumb: unpack_board(&r.get::<_, Vec<u8>>(7)?, usize::from(size) * usize::from(size)),
+        collection: r.get(9)?,
     })
 }
 
@@ -573,24 +592,24 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-fn put_row(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: Option<&str>, checked: u32) -> rusqlite::Result<i64> {
+fn put_row(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: Option<&str>, about: About) -> rusqlite::Result<i64> {
     let shelf = shelf_number(if id.starts_with('m') { Shelf::Local } else { Shelf::Downloaded });
-    // `added` and `analysed` stay as they were when the game is already here.
+    // `added`, `analysed` and `played` stay as they were when the game is already here.
     let n = tx
         .prepare_cached(
-            "INSERT INTO game(id, shelf, size, moves, added, date, hash, source, analysed, stamp, search)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-             ON CONFLICT(id) DO UPDATE SET size = ?3, moves = ?4, date = ?6, hash = ?7, source = ?8, stamp = ?10, search = ?11
+            "INSERT INTO game(id, shelf, size, moves, added, date, hash, source, analysed, played, stamp, search)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET size = ?3, moves = ?4, date = ?6, hash = ?7, source = ?8, stamp = ?11, search = ?12
              RETURNING n",
         )?
-        .query_row(params![id, shelf, row.size, row.moves, added, row.date, row.hash, row.source, row.moves > 0 && checked >= row.moves, stamp, row.search], |r| r.get(0))?;
+        .query_row(params![id, shelf, row.size, row.moves, added, row.date, row.hash, row.source, row.moves > 0 && about.checked >= row.moves, about.played, stamp, row.search], |r| r.get(0))?;
     tx.prepare_cached("INSERT OR REPLACE INTO card(n, info, thumb) VALUES(?, ?, ?)")?.execute(params![n, row.info, row.thumb])?;
     Ok(n)
 }
 
 /// A game with a file of its own.
-fn put_own(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: &str, checked: u32) -> rusqlite::Result<()> {
-    let n = put_row(tx, id, row, added, Some(stamp), checked)?;
+fn put_own(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: &str, about: About) -> rusqlite::Result<()> {
+    let n = put_row(tx, id, row, added, Some(stamp), about)?;
     if row.source.is_some() && id.starts_with('g') {
         tx.execute("INSERT OR IGNORE INTO collection(key, name, stamp) VALUES(?, ?, '')", [OGS_KEY, OGS_NAME])?;
         tx.execute("INSERT OR IGNORE INTO member(c, n) SELECT c, ? FROM collection WHERE key = ?", params![n, OGS_KEY])?;
@@ -598,7 +617,7 @@ fn put_own(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: &str, check
     Ok(())
 }
 
-fn put_collection(tx: &Transaction, key: &str, about: &CollectionFile, stamp: &str, games: &[Placed], checked: impl Fn(&str) -> u32) -> rusqlite::Result<()> {
+fn put_collection(tx: &Transaction, key: &str, about: &CollectionFile, stamp: &str, games: &[Placed], noted: impl Fn(&str) -> About) -> rusqlite::Result<()> {
     let c: i64 = tx.query_row(
         "INSERT INTO collection(key, name, stamp) VALUES(?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET name = ?2, stamp = ?3 RETURNING c",
         [key, &about.name, stamp],
@@ -611,7 +630,7 @@ fn put_collection(tx: &Transaction, key: &str, about: &CollectionFile, stamp: &s
         let there: Option<i64> = tx.prepare_cached("SELECT n FROM game WHERE id = ?")?.query_row([&id], |r| r.get(0)).optional()?;
         let n = match there {
             Some(n) => n,
-            None => put_row(tx, &id, &game.row, now, None, checked(&id))?,
+            None => put_row(tx, &id, &game.row, now, None, noted(&id))?,
         };
         tx.prepare_cached("INSERT OR IGNORE INTO member(c, n, start, length) VALUES(?, ?, ?, ?)")?.execute(params![c, n, game.start, game.length])?;
     }
@@ -882,6 +901,26 @@ mod tests {
         fs::write(&new, text).unwrap();
         let about = CollectionFile { name: "Honinbo Shusaku".into(), ..Default::default() };
         library.install("shusaku", &new, &about, &placed).unwrap();
+    }
+
+    #[test]
+    fn only_a_game_played_here_without_a_result_is_unfinished() {
+        let dir = Folder::new("unfinished");
+        let library = Library::open(&dir).unwrap();
+        let notes = |you: Value| Sidecar { thread: json!({ "player": { "you": you, "rank": "" } }), analyses: json!({}) };
+        let ours = library.save(None, &tree("(;PB[Anna]PW[Ben]SZ[9];B[ee])")).unwrap();
+        library.set_sidecar(&ours, &notes(Value::Null)).unwrap();
+        let mine = library.save(None, &tree("(;PB[You]PW[Sidestone]SZ[9];B[cc])")).unwrap();
+        library.set_sidecar(&mine, &notes(json!("black"))).unwrap();
+        // The same names in a file of somebody else's, which no game here goes on from.
+        let file = library.save(None, &tree("(;PB[You]PW[Sidestone]SZ[9];B[gg])")).unwrap();
+        library.set_sidecar(&file, &Sidecar { thread: json!({ "player": null }), analyses: json!({}) }).unwrap();
+        let state = |l: &Library| [&ours, &mine, &file].map(|id| l.get(id).unwrap().unfinished);
+        assert_eq!(state(&library), [true, true, false]);
+        library.rebuild().unwrap();
+        assert_eq!(state(&library), [true, true, false]);
+        library.save(Some(&ours), &tree("(;PB[Anna]PW[Ben]SZ[9]RE[B+R];B[ee])")).unwrap();
+        assert_eq!(state(&library), [false, true, false]);
     }
 
     #[test]

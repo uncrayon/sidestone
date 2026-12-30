@@ -101,6 +101,8 @@ pub struct GameView {
     pub removed: bool,
     pub info: GameInfo,
     pub you: Option<Color>,
+    /// Two people play each other at this computer. `you` is empty then, as in a record.
+    pub two_people: bool,
     pub opponent: Option<String>,
     pub node: NodeId,
     pub move_number: u32,
@@ -130,7 +132,7 @@ pub struct Captures { pub black: u32, pub white: u32 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Notebook {
-    /// Set for a game against the engine.
+    /// Set for a game played here, against the engine or by two people.
     pub player: Option<Player>,
     pub ended: bool,
     /// Where the game itself ends; what follows was tried out later.
@@ -148,9 +150,14 @@ pub struct Notebook {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Player {
-    pub you: Color,
-    /// "10k", "1d" or "max".
+    /// Nobody in particular when two people play each other here.
+    pub you: Option<Color>,
+    /// "10k", "1d" or "max". Empty for two people.
     pub rank: String,
+}
+
+impl Player {
+    pub fn two_people() -> Player { Player { you: None, rank: String::new() } }
 }
 
 struct Node {
@@ -274,7 +281,7 @@ impl Drop for Tasks {
 }
 
 impl Game {
-    /// A game against the engine that starts now.
+    /// A game that starts now, against the engine or between two people.
     pub fn start(generation: u64, tree: Tree, player: Player, settings: &Settings) -> Game {
         Game::new(generation, format!("new-{generation}"), tree, Some(player), settings)
     }
@@ -358,10 +365,15 @@ impl Game {
     }
 
     pub fn you(&self) -> Option<Color> {
-        self.player.as_ref().map(|p| p.you)
+        self.player.as_ref()?.you
     }
 
-    /// A game against the engine that still goes on.
+    /// Two people play each other at this computer, or did. The coach speaks to both of them.
+    pub fn two_people(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| p.you.is_none())
+    }
+
+    /// A game played here that still goes on.
     pub fn live(&self) -> bool {
         self.player.is_some() && !self.ended
     }
@@ -621,7 +633,7 @@ impl Game {
             if self.current != self.main_end {
                 return Err("You are looking at an earlier move. Go back to the game to play on.".into());
             }
-            if Some(position.to_play()) != self.you() {
+            if self.you().is_some_and(|you| you != position.to_play()) {
                 return Err("Wait for your opponent's move.".into());
             }
         }
@@ -631,7 +643,12 @@ impl Game {
             return Err("This line is as long as Sidestone can follow.".into());
         }
         let node = self.append(self.current, position.to_play(), at.map_or("pass".into(), |p| p.gtp(size)))?;
-        self.go(node)
+        self.go(node)?;
+        if at.is_none() && self.two_people() && self.live() && !self.both_passed() {
+            let (who, other) = (name(position.to_play()), name(position.to_play().other()));
+            self.notice(node, &format!("{who} passed"), format!("If {other} passes too, the game ends and is counted. If not, {other} plays on."), vec![]);
+        }
+        Ok(())
     }
 
     /// Adds a move to the record. In a live game it becomes the end of the game.
@@ -648,12 +665,21 @@ impl Game {
         Ok(node)
     }
 
-    /// Takes back the person's last move and everything after it.
-    pub fn undo(&mut self) -> Result<(), String> {
+    /// Takes back the person's last move and everything after it. With two people that is the last
+    /// move, whoever played it.
+    ///
+    /// `wanted` is the move to take back and the last move the person saw. A game goes on while a
+    /// button is pressed, and then neither another move may go nor one that nobody has seen.
+    pub fn undo(&mut self, wanted: Option<(NodeId, NodeId)>) -> Result<(), String> {
         if !self.live() {
             return Err("The game is over. Step back through the moves instead.".into());
         }
-        let own = self.last_own().ok_or("You have not played a move yet.")?;
+        let fresh = self.fresh();
+        let own = match wanted {
+            Some((node, last)) if last != self.main_end || !fresh.contains(&node) => return Err("The game has gone on since then, so nothing was taken back.".into()),
+            Some((node, _)) => node,
+            None => *fresh.first().ok_or(if self.two_people() { "There is no move to take back yet." } else { "You have not played a move yet." })?,
+        };
         let back = self.before(own).unwrap_or(0);
         self.tree.remove(own).map_err(|e| e.to_string())?;
         self.tree_version += 1;
@@ -674,10 +700,28 @@ impl Game {
         self.go(back)
     }
 
-    /// The person's last move in the game itself.
-    pub fn last_own(&self) -> Option<NodeId> {
-        let you = self.you()?;
-        self.tree.path(self.main_end).into_iter().rev().find(|&n| self.tree.play(n).is_some_and(|m| m.color == you))
+    /// The moves of a game that goes on which the coach looks at first and which may be taken back,
+    /// the newest first: the person's last one. With two people the last of each side, as the
+    /// other one often answers before the check is done.
+    pub fn fresh(&self) -> Vec<NodeId> {
+        if !self.live() { return vec![] }
+        let (count, you) = if self.two_people() { (2, None) } else { (1, self.you()) };
+        let mine = |n: &NodeId| self.tree.play(*n).is_some_and(|m| you.is_none_or(|you| you == m.color));
+        self.tree.path(self.main_end).into_iter().rev().filter(mine).take(count).collect()
+    }
+
+    /// The moves the coach may speak about after any change. Two people can play faster than the
+    /// engine checks, and a note that comes a few moves late is still worth reading.
+    pub fn talked_about(&self) -> Vec<NodeId> {
+        let mut nodes = if self.live() && self.two_people() {
+            self.tree.path(self.main_end).into_iter().rev().filter(|&n| self.has_move(n)).take(NOTE_BACK).collect()
+        } else {
+            self.fresh()
+        };
+        // As they were played.
+        nodes.reverse();
+        if !nodes.contains(&self.current) { nodes.push(self.current) }
+        nodes
     }
 
     pub fn end(&mut self, result: String) {
@@ -706,7 +750,7 @@ impl Game {
 
     /// Whether the opponent has to move and nobody is thinking about it yet.
     pub fn needs_reply(&self) -> bool {
-        self.live() && self.thinking.is_none() && self.problem.is_none() && self.nodes.get(&self.main_end).is_some_and(|n| Some(n.position.to_play()) != self.you())
+        self.live() && self.thinking.is_none() && self.problem.is_none() && self.nodes.get(&self.main_end).zip(self.you()).is_some_and(|(n, you)| n.position.to_play() != you)
     }
 
     // --- What to ask the engine ----------------------------------------------------------------
@@ -737,17 +781,19 @@ impl Game {
     }
 
     /// The next question about the board in front of the person, the most urgent first: the graph,
-    /// then the two sides of the move that the coach may have to speak about.
+    /// then the two sides of the moves that the coach may have to speak about.
     pub fn next_in_front(&mut self, able: Able) -> Option<Job> {
         let here = self.current;
         self.ensure(here);
         let mut wanted: Vec<(NodeId, Option<u32>)> = vec![];
         let first = |n: NodeId| (n, None);
         if self.live() {
-            let own = self.last_own();
-            wanted.extend(own.and_then(|n| self.before(n)).map(first));
-            wanted.extend(own.map(first));
-            wanted.extend(own.and_then(|n| self.next_look(n)));
+            let fresh = self.fresh();
+            for &n in &fresh {
+                wanted.extend(self.before(n).map(first));
+                wanted.push(first(n));
+            }
+            wanted.extend(fresh.iter().filter_map(|&n| self.next_look(n)));
             wanted.extend([here, self.main_end].map(first));
         } else {
             wanted.push(first(here));
@@ -837,8 +883,9 @@ impl Game {
             return true;
         }
         let Some(next) = self.next_in_front(able) else { return false };
-        // A replay faster than the strong network would otherwise drop every check half way.
-        let passed = !self.live() && job.depth == Depth::Checked && next.depth == Depth::Checked && self.near(job.node);
+        // A replay faster than the strong network would otherwise drop every check half way, and so
+        // would two people who play fast.
+        let passed = (!self.live() || self.two_people()) && job.depth == Depth::Checked && next.depth == Depth::Checked && self.near(job.node);
         passed || (next.node, next.depth, next.visits) == (job.node, job.depth, job.visits)
     }
 
@@ -1093,7 +1140,7 @@ impl Game {
             _ => {}
         }
         // The check of this move is on its way.
-        if able.checked && self.by_first_looks(id) && (id == self.current || self.live() && self.last_own() == Some(id)) {
+        if able.checked && self.by_first_looks(id) && (id == self.current || self.fresh().contains(&id)) {
             return None;
         }
         let you = self.you();
@@ -1104,7 +1151,9 @@ impl Game {
             }
         }
         let facts = settled.map(|f| (*f).clone()).or_else(|| self.facts_of(id))?;
-        if !wants_note(settings.coach, &facts, you) {
+        // Both of two people are here, so every move is somebody's own.
+        let whose = if self.two_people() { Some(facts.color) } else { you };
+        if !wants_note(settings.coach, &facts, whose) {
             if let Some(i) = old.filter(|&i| matches!(&self.entries[i].body, ThreadEntry::Note { note, .. } if note.verdict.is_some())) {
                 self.entries.remove(i);
                 self.notes_version += 1;
@@ -1148,7 +1197,9 @@ impl Game {
         let reading = self.phase(&line);
         let (title, advice) = match reading.phase {
             Phase::Middle if self.last_phase_notice() == Some(ENDGAME) => (FIGHT, "Look after the stones that are in danger before you go back to the borders."),
+            Phase::Middle if self.two_people() => (MIDDLE, "Each side should look after its own weak groups first, then lean on the other's."),
             Phase::Middle => (MIDDLE, "Look after your weak groups first, then lean on your opponent's."),
+            Phase::Endgame if self.two_people() => (ENDGAME, "From here the game is about borders. Close the ones worth most, and prefer moves the other side has to answer."),
             Phase::Endgame => (ENDGAME, "From here the game is about borders. Close the ones worth most, and prefer moves your opponent has to answer."),
             _ => return,
         };
@@ -1167,7 +1218,9 @@ impl Game {
         })
     }
 
-    pub fn review(&mut self) -> Review {
+    /// Looks back at one side's moves, or at both. In a game against the engine that is always the
+    /// person's own.
+    pub fn review(&mut self, side: Option<Color>) -> Review {
         let line = self.line(self.main_end);
         let mut tracker = PhaseTracker::default();
         let mut moves = vec![];
@@ -1190,7 +1243,7 @@ impl Game {
             };
             moves.push(ReviewMove { facts, phase, note, open: self.can_be_judged(n), board: node.position.board_string() });
         }
-        review(&moves, self.you())
+        review(&moves, self.you().or(side), self.you().is_some())
     }
 
     // --- For the interface ---------------------------------------------------------------------
@@ -1203,12 +1256,12 @@ impl Game {
         }
         let at = line.iter().position(|&n| n == self.current).unwrap_or(0);
         let facts = self.position_facts(self.current);
-        let own = if self.live() && settings.offer_take_back { self.last_own() } else { None };
+        let fresh = if settings.offer_take_back { self.fresh() } else { vec![] };
         let here: HashSet<NodeId> = line.iter().copied().collect();
         let thread = self.entries.iter().filter(|e| here.contains(&e.node)).map(|e| {
             let mut body = e.body.clone();
             if let ThreadEntry::Note { can_take_back, note, .. } = &mut body {
-                *can_take_back = e.about_move && own == Some(e.node) && note.verdict >= Some(Verdict::Mistake);
+                *can_take_back = e.about_move && fresh.contains(&e.node) && note.verdict >= Some(Verdict::Mistake);
             }
             body
         });
@@ -1221,7 +1274,8 @@ impl Game {
             saved: self.saved(),
             removed: self.removed,
             you: self.you(),
-            opponent: self.player.as_ref().map(|p| opponent_text(&p.rank)),
+            two_people: self.two_people(),
+            opponent: self.player.as_ref().filter(|p| p.you.is_some()).map(|p| opponent_text(&p.rank)),
             node: self.current,
             move_number: at as u32,
             line_length: line.len() as u32 - 1,
@@ -1262,7 +1316,7 @@ impl Game {
 
     // --- Saving --------------------------------------------------------------------------------
 
-    /// A game against the engine saves itself. A record counts as changed once moves were tried in it.
+    /// A game played here saves itself. A record counts as changed once moves were tried in it.
     fn saved(&self) -> bool {
         self.library_id.is_some() && (self.live() || self.saved_tree == self.tree_version)
     }
@@ -1401,7 +1455,7 @@ mod tests {
 
     fn new_game(size: u8, you: Color) -> Game {
         let tree = Tree::new(&GameInfo { size, komi: 6.5, ..Default::default() }).unwrap();
-        Game::start(1, tree, Player { you, rank: "10k".into() }, &Settings::default())
+        Game::start(1, tree, Player { you: Some(you), rank: "10k".into() }, &Settings::default())
     }
 
     /// An answer that says this score, with one best move.
@@ -1440,7 +1494,7 @@ mod tests {
         assert_eq!((v.move_number, v.line[0].verdict, v.line[1].verdict), (2, Some(Verdict::Blunder), None));
         assert!(matches!(&v.thread[..], [ThreadEntry::Note { move_number: 1, can_take_back: true, .. }]));
 
-        g.undo().unwrap();
+        g.undo(None).unwrap();
         let v = g.view(&settings, 2);
         assert_eq!((v.move_number, v.line_length, v.thread.len(), v.board.contains(['X', 'O'])), (0, 0, 0, false));
         // Answers that were on their way belong to moves that are gone, and stay out.
@@ -1449,6 +1503,225 @@ mod tests {
         g.play("A1").unwrap();
         assert_ne!(g.current, own);
         assert_eq!(g.view(&settings, 3).line[0].verdict, None);
+    }
+
+    fn two_people(size: u8) -> Game {
+        let info = GameInfo { size, komi: 6.5, black: "Anna".into(), white: "Ben".into(), ..Default::default() };
+        Game::start(1, Tree::new(&info).unwrap(), Player::two_people(), &Settings::default())
+    }
+
+    /// What a check says about the position after each move: both sides blunder on the first line.
+    fn both_blunder(g: &mut Game) -> [NodeId; 3] {
+        let start = g.current;
+        g.play("A1").unwrap();
+        let black = g.current;
+        g.play("J9").unwrap();
+        [start, black, g.current]
+    }
+
+    #[test]
+    fn two_people_take_turns_and_nobody_is_waited_for() {
+        let mut g = two_people(9);
+        assert!(g.live() && g.two_people() && g.you().is_none() && g.kind() == GameKind::Play);
+        assert_eq!(g.undo(None), Err("There is no move to take back yet.".into()));
+        for (point, turn) in [("E5", Color::White), ("C3", Color::Black), ("G7", Color::White)] {
+            g.play(point).unwrap();
+            assert!(!g.needs_reply());
+            let v = g.view(&Settings::default(), 1);
+            assert_eq!((v.to_play, v.you, v.two_people, v.opponent, v.ended), (turn, None, true, None, false));
+        }
+        g.step(-1);
+        assert!(g.play("D4").unwrap_err().contains("earlier move"));
+        g.step(1);
+        // One pass asks the other side, and the second one is the end.
+        g.play("pass").unwrap();
+        let v = g.view(&Settings::default(), 1);
+        assert!(matches!(&v.thread[..], [ThreadEntry::Note { note, can_take_back: false, .. }] if note.title == "White passed" && note.text.starts_with("If Black passes too")), "{:?}", v.thread);
+        assert!(!g.both_passed());
+        g.play("pass").unwrap();
+        assert!(g.both_passed() && !g.needs_reply());
+        assert_eq!(g.view(&Settings::default(), 1).thread.len(), 1);
+        g.end(String::new());
+        assert!(g.uncounted());
+        assert!(g.undo(None).is_err());
+        // The game against the engine asks nobody else to pass.
+        assert!(!new_game(9, Color::Black).two_people());
+    }
+
+    #[test]
+    fn both_colours_get_a_note_also_when_the_reply_was_faster_than_the_check() {
+        let settings = Settings::default();
+        let mut g = two_people(9);
+        let [start, black, white] = both_blunder(&mut g);
+        for n in [start, black, white] { g.hear(n, says(9, Depth::Quick, 0.0, "E5")); }
+        // Both sides of the newest move first, then the one before it.
+        let mut order = vec![];
+        while let Some(job) = g.next_in_front(ABLE) {
+            order.push(job.node);
+            let score = if job.node == black { -20.0 } else { 0.0 };
+            g.hear(job.node, says(9, Depth::Checked, score, "E5"));
+            for n in g.talked_about() { g.comment(n, &settings, ABLE); }
+        }
+        assert_eq!(order, [black, white, start]);
+        let v = g.view(&settings, 1);
+        let said: Vec<_> = v.thread.iter().map(|e| match e {
+            ThreadEntry::Note { note, can_take_back, .. } => (note.title.as_str(), note.verdict, *can_take_back),
+            _ => panic!("{e:?}"),
+        }).collect();
+        assert_eq!(said, [("White played J9", Some(Verdict::Blunder), true), ("Black played A1", Some(Verdict::Blunder), true)]);
+        for e in &v.thread {
+            let ThreadEntry::Note { note, .. } = e else { continue };
+            let words: Vec<_> = note.text.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase).collect();
+            assert!(!words.iter().any(|w| ["you", "your", "opponent"].contains(&w.as_str())), "{}", note.text);
+            assert!(!note.text.contains("E5"), "the better move stays unnamed: {}", note.text);
+        }
+
+        // Three moves on, the first note stays and offers nothing any more.
+        g.play("E5").unwrap();
+        g.play("D4").unwrap();
+        let v = g.view(&settings, 1);
+        assert!(v.thread.iter().all(|e| matches!(e, ThreadEntry::Note { can_take_back: false, .. })) && v.thread.len() == 2);
+        // Quiet stays quiet.
+        let mut g = two_people(9);
+        let nodes = both_blunder(&mut g);
+        for (n, score) in nodes.into_iter().zip([0.0, -20.0, 0.0]) { g.hear(n, says(9, Depth::Checked, score, "E5")); }
+        let quiet = Settings { coach: sidestone_core::coach::CoachMode::Quiet, ..Settings::default() };
+        assert!(nodes.iter().all(|&n| g.comment(n, &quiet, ABLE).is_none()));
+    }
+
+    #[test]
+    fn a_check_goes_on_when_two_people_play_faster_than_the_engine() {
+        let mut g = two_people(9);
+        let hear_quick = |g: &mut Game| { let n = g.current; g.hear(n, says(9, Depth::Quick, 0.0, "E5")); };
+        hear_quick(&mut g);
+        g.play("A1").unwrap();
+        hear_quick(&mut g);
+        let job = g.next_in_front(ABLE).unwrap();
+        for p in ["B2", "C3", "D4"] {
+            g.play(p).unwrap();
+            hear_quick(&mut g);
+            assert!(g.still_wanted(&job, true, ABLE), "{p}");
+        }
+        g.hear(job.node, says(9, Depth::Checked, 0.0, "E5"));
+        assert!(!g.still_wanted(&job, true, ABLE));
+        // A note that comes three moves late is still said.
+        let first = g.line(g.tip())[1];
+        g.hear(first, says(9, Depth::Checked, -20.0, "E5"));
+        assert!(g.talked_about().contains(&first) && g.comment(first, &Settings::default(), ABLE).is_some());
+    }
+
+    #[test]
+    fn the_light_way_speaks_to_both_sides_too() {
+        let settings = Settings::default();
+        let mut g = two_people(9);
+        g.check_lightly(true);
+        let [start, black, white] = both_blunder(&mut g);
+        // First looks alone blame nobody: checks of the last two moves come first.
+        for (n, score) in [(start, 0.0), (black, -20.0), (white, 0.0)] { g.hear(n, says(9, Depth::First, score, "E5")); }
+        assert!([black, white].iter().all(|&n| g.comment(n, &settings, ABLE).is_none()));
+        let mut asked = 0;
+        while let Some(job) = g.next_in_front(ABLE) {
+            asked += 1;
+            assert!(asked < 9, "asks for ever: {job:?}");
+            let a = says(9, job.depth, if job.node == black { -20.0 } else { 0.0 }, "E5");
+            if job.visits.is_some() { g.learn_more(job.node, a, job.asked) } else { g.learn(job.node, a, job.asked) };
+        }
+        for n in [white, black] {
+            assert_eq!(g.comment(n, &settings, ABLE).unwrap().1.verdict, Some(Verdict::Blunder));
+        }
+    }
+
+    #[test]
+    fn two_people_take_back_the_move_that_was_meant_and_no_other() {
+        let mut g = two_people(9);
+        let [_, black, white] = both_blunder(&mut g);
+        // The button on White's move.
+        g.undo(Some((white, white))).unwrap();
+        assert_eq!((g.current, g.tip()), (black, black));
+        // It is pressed once more, or arrives late: the move is gone.
+        assert!(g.undo(Some((white, white))).is_err());
+        g.play("C3").unwrap();
+        let white = g.current;
+        // The person saw Black's move as the last one, but White has answered since.
+        assert!(g.undo(Some((black, black))).unwrap_err().contains("gone on"));
+        assert_eq!(g.tip(), white);
+        // With both in sight, both go.
+        g.undo(Some((black, white))).unwrap();
+        assert_eq!((g.number(g.tip()), g.nodes.contains_key(&white)), (0, false));
+        // The plain one takes one move, whoever played it.
+        for p in ["E5", "C3", "G7"] { g.play(p).unwrap(); }
+        g.undo(None).unwrap();
+        assert_eq!((g.number(g.tip()), g.position(g.tip()).to_play()), (2, Color::Black));
+        // One further back is not on offer.
+        let line = g.line(g.tip());
+        g.play("D7").unwrap();
+        assert!(g.undo(Some((line[1], g.tip()))).is_err());
+    }
+
+    #[test]
+    fn guided_coaching_treats_the_moves_of_two_people_as_their_own() {
+        let guided = Settings { coach: sidestone_core::coach::CoachMode::Guided, ..Settings::default() };
+        let mut g = two_people(9);
+        let start = g.current;
+        g.play("E5").unwrap();
+        let black = g.current;
+        g.play("E4").unwrap();
+        let white = g.current;
+        g.play("G7").unwrap();
+        let third = g.current;
+        // White loses a little, which only the side that played it would hear about.
+        for (n, score) in [(start, 0.0), (black, 0.0), (white, 3.0), (third, 3.0)] { g.hear(n, says(9, Depth::Checked, score, "C7")); }
+        let said: Vec<_> = [black, white, third].map(|n| g.comment(n, &guided, ABLE).is_some()).into();
+        assert_eq!(said, [false, true, false], "a plain good move needs no word");
+        assert!(g.comment(white, &Settings::default(), ABLE).is_none());
+    }
+
+    #[test]
+    fn a_review_of_two_people_covers_both_or_the_side_that_was_chosen() {
+        let mut g = two_people(9);
+        let nodes = both_blunder(&mut g);
+        for (n, score) in nodes.into_iter().zip([0.0, -20.0, 10.0]) { g.hear(n, says(9, Depth::Checked, score, "E5")); }
+        g.end("W+R".into());
+        let (both, black, white) = (g.review(None), g.review(Some(Color::Black)), g.review(Some(Color::White)));
+        assert_eq!((both.moves.len(), both.total, both.headline.as_str()), (2, 2, "Two moves cost 50 points, all in the opening."));
+        assert_eq!((black.moves[0].move_number, black.total, black.headline.as_str()), (1, 1, "One of Black's moves cost 20 points."));
+        assert_eq!((white.moves[0].move_number, white.total, white.headline.as_str()), (2, 1, "One of White's moves cost 30 points."));
+        // Against the engine it is always the person's own side, whatever is asked.
+        let mut g = new_game(9, Color::Black);
+        g.hear(g.current, says(9, Depth::Checked, 0.0, "E5"));
+        g.play("A1").unwrap();
+        g.hear(g.current, says(9, Depth::Checked, -20.0, "E5"));
+        assert_eq!(g.review(Some(Color::White)), g.review(None));
+        assert_eq!(g.review(None).headline, "One of your moves cost 20 points.");
+    }
+
+    #[test]
+    fn a_game_of_two_people_is_saved_and_goes_on_and_an_old_notebook_still_loads() {
+        let settings = Settings::default();
+        let mut g = two_people(9);
+        assert_eq!(g.unsaved(), (false, false), "an empty game is not kept");
+        let nodes = both_blunder(&mut g);
+        for (n, score) in nodes.into_iter().zip([0.0, -20.0, 0.0]) { g.hear(n, says(9, Depth::Checked, score, "E5")); }
+        for n in g.talked_about() { g.comment(n, &settings, ABLE); }
+        assert!(g.unsaved().0);
+        let plan = g.save_plan(false).unwrap();
+        let written = serde_json::to_value(&plan.notebook).unwrap();
+        assert_eq!(written["player"], json!({ "you": null, "rank": "" }));
+        let analyses = plan.analyses.iter().map(|(n, a)| (*n, (**a).clone())).collect();
+        let mut back = Game::restore(2, "m1".into(), plan.tree.unwrap(), serde_json::from_value(written).unwrap(), analyses, &settings).unwrap();
+        let v = back.view(&settings, 1);
+        assert_eq!((v.two_people, v.ended, v.move_number, v.to_play, v.thread.len()), (true, false, 2, Color::Black, 2));
+        assert_eq!((v.info.black.as_str(), v.info.white.as_str()), ("Anna", "Ben"));
+        assert!(v.thread.iter().all(|e| matches!(e, ThreadEntry::Note { can_take_back: true, .. })));
+        back.play("E5").unwrap();
+        assert!(!back.needs_reply());
+
+        // As the versions before this one wrote it.
+        let old = json!({ "player": { "you": "white", "rank": "10k" }, "ended": false, "mainEnd": 1, "entries": [] });
+        let tree = Tree::parse(b"(;SZ[9]KM[6.5]PB[Sidestone]PW[You];B[ee])").unwrap();
+        let mut g = Game::restore(3, "m2".into(), tree, serde_json::from_value(old).unwrap(), HashMap::new(), &settings).unwrap();
+        let v = g.view(&settings, 1);
+        assert_eq!((v.you, v.two_people, v.opponent.as_deref(), v.ended), (Some(Color::White), false, Some("plays like 10 kyu"), false));
     }
 
     #[test]
@@ -1514,7 +1787,7 @@ mod tests {
         let mut g = new_game(9, Color::Black);
         g.hear(g.current, says(9, Depth::Checked, 0.0, "E5"));
         g.play("B1").unwrap();
-        g.undo().unwrap();
+        g.undo(None).unwrap();
         g.play("A1").unwrap();
         let own = g.current;
         g.hear(own, says(9, Depth::Checked, -20.0, "E5"));
@@ -1533,7 +1806,7 @@ mod tests {
         assert_eq!(after.line[0].verdict, Some(Verdict::Blunder));
         assert_eq!(after.thread[0], before.thread[0]);
         assert!(matches!(&after.thread[1], ThreadEntry::Answer { status: AnswerStatus::Stopped, text, .. } if text == "So far"));
-        back.undo().unwrap();
+        back.undo(None).unwrap();
         assert_eq!(back.view(&settings, 2).move_number, 0);
     }
 
@@ -1570,7 +1843,7 @@ mod tests {
         assert!(g.next_moves(line[2]).contains(&line[3]), "the coach is told about the move behind the remark");
         g.go(line[3]).unwrap();
         assert_eq!(g.comment(line[3], &settings, ABLE).unwrap().1.verdict, Some(Verdict::Blunder));
-        assert_eq!(g.review().moves.len(), 1);
+        assert_eq!(g.review(None).moves.len(), 1);
     }
 
     #[test]
@@ -1664,7 +1937,7 @@ mod tests {
             while g.lacks(n, Depth::Checked) { g.hear(n, says(9, Depth::Checked, 0.0, "E5")); }
         }
         assert!(g.next_behind(ABLE, false).is_none());
-        let review = g.review();
+        let review = g.review(None);
         assert_eq!((review.analysed, review.total), (3, 3), "{}", review.headline);
     }
 
@@ -1735,7 +2008,7 @@ mod tests {
         let v = g.view(&settings, 1);
         assert!(v.line.iter().all(|m| m.verdict < Some(Verdict::Mistake)), "never from the first look alone");
         assert_eq!(v.line.iter().map(|m| m.checking).collect::<Vec<_>>(), [true, true, true, false, false]);
-        assert!(v.line[2].loss.is_none() && g.review().analysed == 1);
+        assert!(v.line[2].loss.is_none() && g.review(None).analysed == 1);
         assert_eq!(serde_json::to_value(g.save_plan(true).unwrap().notebook).unwrap()["doubts"], 3);
 
         // The loss of 7 is close to the limit, so it gets the second look of the thorough way too.
@@ -1743,7 +2016,7 @@ mod tests {
         let v = g.view(&settings, 2);
         assert_eq!(v.line.iter().map(|m| m.verdict).collect::<Vec<_>>(), [Some(Verdict::Good), Some(Verdict::Blunder), Some(Verdict::Mistake), Some(Verdict::Good), Some(Verdict::Slack)]);
         assert!(v.line.iter().all(|m| !m.checking));
-        let r = g.review();
+        let r = g.review(None);
         assert_eq!((r.analysed, r.total, r.moves.len()), (5, 5, 2));
 
         // A saved game keeps all of it, and the way it is checked is asked for again.
@@ -2007,7 +2280,7 @@ mod tests {
         assert!(!g.unsaved().1);
         g.check_lightly(false);
         assert!(g.unsaved().1 && !g.save_plan(false).unwrap().notebook.light);
-        assert_eq!(g.review().analysed, 0);
+        assert_eq!(g.review(None).analysed, 0);
     }
 
     #[test]

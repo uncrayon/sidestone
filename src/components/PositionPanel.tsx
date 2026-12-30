@@ -108,6 +108,9 @@ function Score({ view }: { view: GameView }) {
   );
 }
 
+export const checkingText = ({ point, color }: Pick<MoveItem, "point" | "color">, twoPeople: boolean) =>
+  twoPeople ? (point === "pass" ? `Checking ${colorName(color)}'s pass` : `Checking the move at ${point}`) : point === "pass" ? "Checking your pass" : `Checking your move at ${point}`;
+
 export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: Shown; quiet: boolean }) {
   const f = view.facts;
   const without = useStore((s) => noVerdicts(s.engine));
@@ -115,7 +118,9 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
   const at = f ? PHASES.findIndex(([id]) => id === f.phase) : -1;
   const areas = shown.opportunities ? (f?.opportunities ?? []) : [];
   // The coach says nothing about a possible mistake before the longer look is done, so this says why it is silent.
-  const own = isLive(view) && !quiet ? view.line.filter((m) => m.color === view.you).pop() : undefined;
+  // Of two people both hear about their moves.
+  const own = isLive(view) && !quiet ? (view.twoPeople ? view.line.slice(-2) : view.line.filter((m) => m.color === view.you).slice(-1)) : [];
+  const waits = able ? own.filter((m) => m.checking) : [];
   const groups = quiet || (!isLive(view) && !shown.danger) ? [] : (f?.groups ?? []).filter((g) => g.status === "atari" || g.status === "weak").sort((a, b) => Number(b.color === view.you) - Number(a.color === view.you)).slice(0, 3);
   return (
     <>
@@ -139,7 +144,7 @@ export function PositionPanel({ view, shown, quiet }: { view: GameView; shown: S
           <h2 className="go-group-label">Score by move</h2>
           <ScoreGraph view={view} height={74} />
           <div className="go-caption go-dim go-num graph-ends"><span>1</span><span>Move {view.moveNumber}</span></div>
-          {own?.checking && able && <p className="go-caption go-dim move-checking phase-text" role="status"><Icon name="spinner" />{own.point === "pass" ? "Checking your pass" : `Checking your move at ${own.point}`}</p>}
+          {waits.map((m) => <p key={m.node} className="go-caption go-dim move-checking phase-text" role="status"><Icon name="spinner" />{checkingText(m, !!view.twoPeople)}</p>)}
         </section>
       )}
       {areas.length > 0 && (

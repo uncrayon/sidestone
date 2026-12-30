@@ -10,9 +10,7 @@ export function gameTitle({ info, shelf }: LibraryGame): string {
   const who = (name: string, rank: string, color: string) => [name || color, shelf === "local" && name && name !== "You" && rank.length <= 4 ? rank : ""].filter(Boolean).join(" ");
   return `${who(info.black, info.blackRank, "Black")} vs ${who(info.white, info.whiteRank, "White")}`;
 }
-/** A game against the engine that can still be played on. */
-export const unfinished = ({ shelf, info }: LibraryGame) => shelf === "local" && !info.result && [info.black, info.white].sort().join() === "Sidestone,You";
-const outcome = (g: LibraryGame) => resultText(g.info.result) || (unfinished(g) ? "not finished" : g.shelf === "local" && !g.info.result ? "no result" : "");
+const outcome = (g: LibraryGame) => resultText(g.info.result) || (g.unfinished ? "not finished" : g.shelf === "local" && !g.info.result ? "no result" : "");
 
 interface Props {
   game: LibraryGame;

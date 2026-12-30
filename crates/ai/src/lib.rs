@@ -212,8 +212,8 @@ impl Ai {
     ) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let request = Request {
-            system: prompt::system(true),
-            system_without_tools: prompt::system(false),
+            system: prompt::system(true, question.two_people),
+            system_without_tools: prompt::system(false, question.two_people),
             prompt: prompt::question(question),
             tools: Some(Arc::new(tools::Toolbox::new(host, tx.clone()))),
             quick: false,

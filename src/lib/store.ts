@@ -2,7 +2,7 @@
 // the few things only the interface knows: which screen, which preview, whether a replay runs.
 import { useSyncExternalStore } from "react";
 import { api, errorText, on } from "./backend";
-import type { AiProvider, EngineStatus, GameView, Hint, HintStep, NewGame, Settings } from "./types";
+import type { AiProvider, Color, EngineStatus, GameView, Hint, HintStep, NewGame, Settings } from "./types";
 
 export type Screen =
   | { name: "game" } | { name: "library" } | { name: "find" } | { name: "review" } | { name: "firstRun" }
@@ -34,13 +34,15 @@ export interface AppState {
   coachOpen: boolean;
   /** The text of answers that are still being written, by entry id. */
   deltas: Record<string, string>;
+  /** Whose moves the review is about, where the person plays neither side. Null for both. */
+  reviewSide: Color | null;
   dialog: "newGame" | "resign" | null;
   toast: string | null;
 }
 
 let state: AppState = {
   screen: { name: "game" }, game: null, settings: null, engine: null, providers: [], hint: null, hintBusy: false, better: {}, settled: [],
-  preview: null, territory: null, playing: false, checking: false, trying: null, coachOpen: true, deltas: {}, dialog: null, toast: null,
+  preview: null, territory: null, playing: false, checking: false, trying: null, coachOpen: true, deltas: {}, reviewSide: null, dialog: null, toast: null,
 };
 const listeners = new Set<() => void>();
 
@@ -81,7 +83,7 @@ async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
 export function receive(game: GameView | null) {
   const old = state.game;
   if (!game || !old || game.id !== old.id) {
-    set({ game, hint: null, better: {}, settled: [], preview: null, territory: null, playing: false, trying: null, deltas: {} });
+    set({ game, hint: null, better: {}, settled: [], preview: null, territory: null, playing: false, trying: null, deltas: {}, reviewSide: null });
     return;
   }
   if ((game.revision ?? 0) < (old.revision ?? 0)) return;
@@ -157,7 +159,13 @@ export const openGame = (id: string) =>
     go({ name: "game" });
   });
 export const play = (point: string) => change(() => api.gamePlay(point));
-export const undo = () => change(() => api.gameUndo());
+/** Takes back the person's last move, or with two people the last one, or the move of this node and the one after it. */
+export const undo = (node?: number) =>
+  change(() => {
+    const { game } = state;
+    const last = game?.twoPeople ? game.line[game.line.length - 1]?.node : undefined;
+    return last === undefined ? api.gameUndo() : api.gameUndo(node ?? last, last);
+  });
 export const resign = () => change(() => api.gameResign());
 export const mainLine = () => change(() => api.gameMainLine());
 

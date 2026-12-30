@@ -191,7 +191,7 @@ fn a_review_counts_only_what_the_engine_checked() {
         let note = move_note(&facts, &scene, &mut Terms::new("1d"));
         ReviewMove { facts, phase, note, open: true, board: p.board_string() }
     };
-    let one = review(&[entry(1, false, Phase::Opening), entry(99, true, Phase::Middle)], Some(Color::Black));
+    let one = review(&[entry(1, false, Phase::Opening), entry(99, true, Phase::Middle)], Some(Color::Black), true);
     assert_eq!((one.analysed, one.total, one.moves.len()), (1, 2, 1));
     assert_eq!(one.headline, "One of your moves cost 9 points. So far 1 of 2 moves are checked.");
     assert_eq!(one.practise, None, "one mistake is no habit");
@@ -200,19 +200,34 @@ fn a_review_counts_only_what_the_engine_checked() {
     // The pass that ends the game never gets a verdict, and does not keep the review unfinished.
     let mut pass = entry(100, false, Phase::Finished);
     pass.open = false;
-    let done = review(&[entry(99, true, Phase::Middle), pass], Some(Color::Black));
+    let done = review(&[entry(99, true, Phase::Middle), pass], Some(Color::Black), true);
     assert_eq!((done.analysed, done.total, done.headline.as_str()), (1, 1, "One of your moves cost 9 points."));
 
     // The table of phases counts small losses too, so the headline names them.
     let mut small = entry(150, true, Phase::Endgame);
     (small.facts.verdict, small.facts.loss) = (Some(Verdict::Slack), Some(3.2));
-    let mixed = review(&[entry(99, true, Phase::Middle), small], Some(Color::Black));
+    let mixed = review(&[entry(99, true, Phase::Middle), small], Some(Color::Black), true);
     assert_eq!(mixed.headline, "One of your moves cost 9 points. Smaller losses add up to another 3 points.");
 
-    let two = review(&[entry(99, true, Phase::Middle), entry(123, true, Phase::Middle)], Some(Color::Black));
+    let two = review(&[entry(99, true, Phase::Middle), entry(123, true, Phase::Middle)], Some(Color::Black), true);
     assert_eq!(two.headline, "Two of your moves cost 18 points, all in the middle game.");
     assert_eq!(two.practise.unwrap().title, "Urgent before big");
-    assert_eq!(review(&[entry(99, true, Phase::Middle)], Some(Color::White)).total, 0);
+    assert_eq!(review(&[entry(99, true, Phase::Middle)], Some(Color::White), true).total, 0);
+
+    // Two people look back at their game, or somebody at a record: nobody is "you".
+    let white = |mut m: ReviewMove| { m.facts.color = Color::White; m };
+    let both = [entry(99, true, Phase::Middle), entry(101, true, Phase::Middle), white(entry(123, true, Phase::Endgame))];
+    assert_eq!(review(&both, None, false).headline, "Three moves cost 27 points in all.");
+    let black = review(&both, Some(Color::Black), false);
+    assert_eq!((black.headline.as_str(), black.total, black.moves.len()), ("Two of Black's moves cost 18 points, all in the middle game.", 2, 2));
+    assert_eq!(review(&both, Some(Color::White), false).headline, "One of White's moves cost 9 points.");
+    assert_eq!(review(&both[..2], Some(Color::White), false).total, 0);
+    let fine = |mut m: ReviewMove| { (m.facts.verdict, m.facts.loss) = (Some(Verdict::Good), Some(0.0)); m };
+    assert_eq!(review(&[fine(entry(99, true, Phase::Middle))], Some(Color::Black), false).headline, "No mistakes found in Black's moves.");
+    for side in [None, Some(Color::Black)] {
+        let text = review(&both, side, false).practise.map_or(String::new(), |p| p.text);
+        assert!(!text.contains("you"), "{text}");
+    }
 }
 
 /// A 12 kyu game at move 148: C3 is worth seven points more than anything else, on a map that looks calm.

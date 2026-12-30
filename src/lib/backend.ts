@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
-  AiProvider, DownloadProgress, EngineStatus, GameView, Hint, HintStep, LibraryPage, LibraryQuery,
+  AiProvider, Color, DownloadProgress, EngineStatus, GameView, Hint, HintStep, LibraryPage, LibraryQuery,
   NewGame, OgsGame, OgsPlayer, Pack, Review, Settings,
 } from "./types";
 
@@ -68,7 +68,8 @@ export const api = {
   gameNew: (options: NewGame) => call<GameView>("game_new", { options }),
   gameOpen: (id: string) => call<GameView>("game_open", { id }),
   gamePlay: (point: string) => call<GameView>("game_play", { point }),
-  gameUndo: () => call<GameView>("game_undo"),
+  /** With two people: the move to take back, and the last one the person saw. Nothing happens when the game has gone on since. */
+  gameUndo: (node?: number, last?: number) => call<GameView>("game_undo", { node, last }),
   gameResign: () => call<GameView>("game_resign"),
   gameGoto: (node: number) => call<GameView>("game_goto", { node }),
   gameStep: (by: number) => call<GameView>("game_step", { by }),
@@ -76,7 +77,8 @@ export const api = {
   gameHint: (step: HintStep) => call<Hint>("game_hint", { step }),
   gameShowBetter: (moveNumber: number) => call<Hint>("game_show_better", { moveNumber }),
   gameSave: () => call<string>("game_save"),
-  gameReview: () => call<Review>("game_review"),
+  /** `side` counts where the person plays neither side. Null for both. */
+  gameReview: (side: Color | null) => call<Review>("game_review", { side }),
   gameSgf: () => call<string>("game_sgf"),
   gameExport: (path: string) => call<string>("game_export", { path }),
   chatAsk: (text: string) => call<string>("chat_ask", { text }),
