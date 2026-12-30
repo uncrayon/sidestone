@@ -213,6 +213,7 @@ jobs:
           if-no-files-found: error
 
   # Takes the engine out of the finished packages, as a person gets them, and has it look at a position.
+  # On a Mac it also opens the app and plays with it.
   try:
     needs: build
     # Also when a package this one does not need could not be built.
@@ -269,6 +270,29 @@ jobs:
           ls "$app/Resources"
           scripts/check-engine.sh "$app/MacOS/sidestone-katago" "$app/Resources/$NETWORK"
           "$app/MacOS/sidestone" --check-engine
+
+      # On macOS a program may click and take pictures on these computers without being asked.
+      - name: Open the window and play
+        if: runner.os == 'macOS' && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nets"; cd "$RUNNER_TEMP/nets"
+          # The two networks the app would download, as crates/engine/src/assets.rs names them.
+          while read -r sum url; do
+            curl -fsSL --retry 4 -O "$url"; echo "$sum  ${url##*/}" | shasum -a 256 -c -
+          done <<'END'
+          9d7a6afed8ff5b74894727e156f04f0cd36060a24824892008fbb6e0cba51f1d https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz
+          637746e44f0efe00ad1245a50aa9bbf0716efe364c43965ead97bd6835d84ab5 https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz
+          END
+          cd "$GITHUB_WORKSPACE"
+          scripts/check-window.sh packages/*.dmg "$RUNNER_TEMP/nets" "$RUNNER_TEMP/window"
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && !cancelled()
+        with:
+          name: window-${{ matrix.os }}
+          path: ${{ runner.temp }}/window
 
       - name: From the .deb, the .rpm and the .AppImage
         if: runner.os == 'Linux'

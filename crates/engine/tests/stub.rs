@@ -5,7 +5,7 @@ use sidestone_engine::*;
 use std::os::unix::fs::PermissionsExt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Answers every question with a move at E5, unless its network is called "strong".
 const HALF: &str = r#"#!/bin/sh
@@ -129,13 +129,18 @@ async fn an_engine_that_is_alive_but_silent_is_started_again() {
 async fn an_idle_engine_is_stopped_without_an_error_and_comes_back_when_asked() {
     let b = bench("idle", SILENT);
     std::fs::write(b.dir.join("awake"), "").unwrap();
-    b.engine.look_after_every(Duration::from_millis(3));
+    let every = Duration::from_millis(3);
+    b.engine.look_after_every(every);
+    // It stops after 120 looks. Some systems wake a program later than it asked for, so take their time for a look.
+    let start = Instant::now();
+    for _ in 0..40 { tokio::time::sleep(every).await }
+    let rest = start.elapsed() * 3;
     let line = |i: u32| Line { komi: f64::from(i) + 0.5, ..empty() };
     let ((), seen) = states(&b, async {
         // The pauses go to both sides of the time after which it stops, so questions also come at that moment.
         for i in 0..20 {
             b.engine.analyse(&line(i), Depth::Checked, Priority::Current).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(360 + u64::from(i) * 16)).await;
+            tokio::time::sleep(rest * (18 + i) / 20).await;
         }
     }).await;
     assert!(starts(&b) > 3, "it was stopped in between: {}", starts(&b));

@@ -97,12 +97,14 @@ async fn model() -> (String, Arc<Mutex<Vec<Value>>>) {
                 let len: usize = head.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length: ").map(str::to_string)).map_or(0, |l| l.parse().unwrap());
                 if body.len() >= len { break serde_json::from_str::<Value>(body).unwrap_or_default() }
             };
-            let looked = body["messages"].as_array().and_then(|m| m.iter().find(|m| m["role"] == "tool"));
+            // On a slow computer the engine may not be done when the tool answers. Then it asks once more.
+            let looked = body["messages"].as_array().and_then(|m| m.iter().filter(|m| m["role"] == "tool").find_map(|m| {
+                let found: Value = serde_json::from_str(m["content"].as_str().unwrap()).unwrap();
+                found["engine"]["scoreAfter"].as_f64()
+            }));
             let deltas = match looked {
                 None => vec![json!({ "tool_calls": [{ "index": 0, "id": "a", "function": { "name": "look_at", "arguments": r#"{"moves":["C3"]}"# } }] })],
-                Some(result) => {
-                    let found: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
-                    let after = found["engine"]["scoreAfter"].as_f64().unwrap();
+                Some(after) => {
                     let score = format!("{}+{:.1}", if after > 0.0 { "B" } else { "W" }, after.abs());
                     let text = format!("[[C3]] is on the board. After it the score is {score}. Your stones at [[H8]] lose 77 points. Strong shape comes first. [[model]]");
                     text.split_inclusive(' ').map(|w| json!({ "content": w })).collect()

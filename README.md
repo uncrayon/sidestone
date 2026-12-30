@@ -212,7 +212,10 @@ matches `package.json` to get a draft release. Its text comes from `docs/release
 For macOS and for Linux on ARM it first builds KataGo with `scripts/build-katago.sh` and puts it into the app with
 `src-tauri/tauri.engine.conf.json`. The script names every source by its SHA-256 hash and stops when the program needs a
 library that is not part of the system. At the end the workflow opens each of these packages on a computer without
-Homebrew and has the engine inside look at a position. To make such an app on your own Mac or ARM machine:
+Homebrew and has the engine inside look at a position. On the Macs, one of them with an Intel processor, it
+also opens the app and plays (`scripts/check-window.sh`). The pictures of that stay with the run.
+
+To make such an app on your own Mac or ARM machine:
 
 ```sh
 scripts/build-katago.sh aarch64-apple-darwin
