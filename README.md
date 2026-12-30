@@ -84,12 +84,8 @@ three networks. Files come from the projects themselves, over HTTPS, and are che
 
 There is a build for graphics cards and two for processors. The app recommends one for your computer.
 
-KataGo has no official download for **macOS** and for **Linux on ARM**, such as a Raspberry Pi.
-
-- **From the next release on** (newer than v0.1.0), the app for these computers has KataGo and the quick network inside. The
-  score graph and the territory work at once, without the internet. The strong and the human network are still downloads.
-- **In v0.1.0** the Mac app has no KataGo inside. Install it with [Homebrew](https://formulae.brew.sh/formula/katago): `brew
-  install katago`. The app finds it when you come back to its window. There is no v0.1.0 for Linux on ARM.
+KataGo has no official download for **macOS** and for **Linux on ARM**, such as a Raspberry Pi. So the app for these computers has KataGo and the quick network inside. The score graph and the territory work at once,
+without the internet. The strong and the human network are still downloads.
 
 The app takes the first engine it finds: the program you chose in Settings, one you downloaded in the app, the one inside
 the app, then one that is installed on your computer.
@@ -136,15 +132,14 @@ version. Comments in game files are never sent to a model. A local model keeps e
 
 Download the file for your computer from [Releases](https://github.com/uncrayon/sidestone/releases):
 
-- **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. With v0.1.0, also run
-  `brew install katago`. From the next release on KataGo is inside, and the app needs macOS 13 or newer.
+- **macOS**: the `.dmg`. `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs. It needs macOS 13 or newer.
   Do not take `x64` for Apple silicon: before macOS 15 the KataGo inside it can't run there.
 - **Windows**: the `-setup.exe`. Windows may say that it protected your PC, because the app is not signed there yet. Choose
   "More info", then "Run anyway".
-- **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`. From the next release on there are also packages
-  for ARM (`arm64` or `aarch64`), for systems as new as Ubuntu 22.04.
+- **Linux**: `.deb` for Ubuntu and Debian, `.rpm` for Fedora, or the `.AppImage`. The packages with `arm64` or
+  `aarch64` in the name are for ARM, such as a Raspberry Pi. They need a system as new as Ubuntu 22.04.
 
-**A slow or empty window on Linux.** From the next release on, Sidestone looks for a graphics card it may use
+**A slow or empty window on Linux.** Sidestone looks for a graphics card it may use
 (`/dev/dri/renderD*`). Without one it sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, a switch of WebKit, which draws the window.
 That way takes much less memory and processor time there. With a card it changes nothing. You can choose yourself, and the
 app then keeps your choice:
@@ -211,8 +206,8 @@ processes, and the packed file starts one more. The networks must keep their ori
 
 ## Releases
 
-`.github/workflows/release.yml` builds the installers. Start it by hand to try them, or push a tag such as `v0.1.0` that
-matches `package.json` to get a draft release.
+`.github/workflows/release.yml` builds the installers. Start it by hand to try them, or push a tag such as `v0.2.0` that
+matches `package.json` to get a draft release. Its text comes from `docs/releases`, so write that first.
 
 For macOS and for Linux on ARM it first builds KataGo with `scripts/build-katago.sh` and puts it into the app with
 `src-tauri/tauri.engine.conf.json`. The script names every source by its SHA-256 hash and stops when the program needs a

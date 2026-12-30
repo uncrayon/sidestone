@@ -1,5 +1,5 @@
 # Builds the installers for macOS, Windows and Linux.
-# A version tag (git tag v0.1.0 && git push origin v0.1.0) attaches them to a draft release.
+# A version tag (git tag v0.2.0 && git push origin v0.2.0) attaches them to a draft release with the text in docs/releases.
 # Started by hand, it makes no release: the installers stay with the run.
 # KataGo has no official download for macOS and for Linux on ARM, so we build it here and put it inside
 # those apps, with the quick network. Each finished package is then opened and its engine tried.
@@ -93,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Check that the tag matches the version
+      - name: Check that the tag matches the version and has its text
         if: github.ref_type == 'tag'
         shell: bash
         env:
@@ -101,6 +101,7 @@ jobs:
         run: |
           version="v$(node -p 'require("./package.json").version')"
           [ "$TAG" = "$version" ] || { echo "::error::Tag $TAG does not match version $version in package.json."; exit 1; }
+          [ -f "docs/releases/$TAG.md" ] || { echo "::error::Write docs/releases/$TAG.md first."; exit 1; }
 
       - name: Linux build tools
         if: runner.os == 'Linux'
@@ -297,6 +298,7 @@ jobs:
     needs: [build, try]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           # Not the engine-* files: they are inside the apps, where the licence texts are too.
@@ -307,4 +309,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" out/* --draft --title "Sidestone $TAG" --notes "Windows warns before opening it, because it is not signed there yet. The README says what to do." --repo "$GITHUB_REPOSITORY"
+        run: gh release create "$TAG" out/* --draft --title "Sidestone $TAG" --notes-file "docs/releases/$TAG.md" --repo "$GITHUB_REPOSITORY"

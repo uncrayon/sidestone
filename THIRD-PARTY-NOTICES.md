@@ -12,8 +12,6 @@ By David J Wu and contributors. <https://github.com/lightvector/KataGo>
 - **Downloaded when you ask for it**: the official builds of KataGo for Windows and for Linux on x86-64, and the networks that
   are not in the app. They come from the projects' own servers.
 
-v0.1.0 has no KataGo inside.
-
 ### What is in the KataGo inside the app
 
 The full texts are in [src-tauri/licences/engine.txt](src-tauri/licences/engine.txt). That file comes with these apps as
