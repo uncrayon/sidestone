@@ -10,31 +10,6 @@ env:
   RUN: "52652513020"
   NETS: ${{ github.workspace }}/nets
 jobs:
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
-          - { os: macos-15, target: aarch64-apple-darwin }
-    name: tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: { node-version: lts/*, cache: npm }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
-        with: { name: "sidestone-${{ matrix.target }}", path: packages, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
-      - run: .github/try/nets.sh
-      - run: npm ci && npm run build
-      - run: |
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" packages/*.dmg >/dev/null
-          ditto "$RUNNER_TEMP/image/Sidestone.app" "$RUNNER_TEMP/Sidestone.app"
-          export SIDESTONE_KATAGO="$RUNNER_TEMP/Sidestone.app/Contents/MacOS/sidestone-katago" SIDESTONE_NETS="$NETS"
-          sysctl -n machdep.cpu.brand_string hw.physicalcpu hw.memsize
-          cargo test --workspace --locked --no-fail-fast -- --nocapture --test-threads=1
   window:
     strategy:
       fail-fast: false
@@ -42,6 +17,7 @@ jobs:
         include:
           - { os: macos-15-intel, target: x86_64-apple-darwin }
           - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-26, target: aarch64-apple-darwin }
     name: window (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -50,7 +26,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: "sidestone-${{ matrix.target }}", path: packages, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
       - run: .github/try/nets.sh
-      - run: .github/try/window.sh
+      - run: |
+          for dir in /opt/homebrew /usr/local/Cellar /usr/local/opt /usr/local/bin /usr/local/lib; do [ ! -d "$dir" ] || sudo mv "$dir" "$dir.away"; done
+          scripts/check-window.sh packages/*.dmg "$NETS" shots
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: "window-${{ matrix.os }}", path: shots }
