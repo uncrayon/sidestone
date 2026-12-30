@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { colorName, isLive, mayPlay, rankText } from "../lib/board";
 import { opponentName } from "../lib/engine";
-import { FAR, hint, mainLine, play, retryOpponent, set, step, undo, useStore } from "../lib/store";
+import { FAR, hint, mainLine, pass, retryOpponent, set, step, undo, useStore } from "../lib/store";
 import type { Color, GameView } from "../lib/types";
 import { Icon } from "./Icon";
 
@@ -50,7 +50,7 @@ export function PlayActions({ view, territory }: { view: GameView; territory: bo
     <span className="actions">
       <button className="go-btn go-btn-flat" title="Territory (T)" aria-pressed={territory} onClick={() => set({ territory: !territory })}><Icon name="layers" /><span className="wide">Territory</span></button>
       <button className="go-btn go-btn-flat" title="Hint (H)" disabled={busy || !mine || hinted === "move"} onClick={() => hint()}><Icon name="bulb" />Hint</button>
-      <button className="go-btn go-btn-flat" title={by ? `Pass${by}` : "Pass your turn"} disabled={!mine} onClick={() => play("pass")}><Icon name="skip" />Pass</button>
+      <button className="go-btn go-btn-flat" title={by ? `Pass${by}` : "Pass your turn"} disabled={!mine} onClick={() => void pass()} onKeyDown={(e) => { if (view.twoPeople && e.repeat) e.preventDefault(); }}><Icon name="skip" />Pass</button>
       <button className="go-btn go-btn-flat go-btn-icon" aria-label={by ? "Take back the last move" : "Take back"} title={by ? "Take back the last move" : "Take back"} disabled={view.moveNumber === 0} onClick={() => undo()}><Icon name="undo" /></button>
       <button className="go-btn go-btn-flat go-btn-icon" aria-label={`Resign${by}`} title={`Resign${by}`} disabled={!isLive(view)} onClick={() => set({ dialog: "resign" })}><Icon name="flag" /></button>
     </span>

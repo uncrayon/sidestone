@@ -55,7 +55,7 @@ export interface Review { headline: string; moves: { moveNumber: number; note: N
 
 // --- library ---
 export type Shelf = "local" | "downloaded";
-export interface LibraryGame { id: string; shelf: Shelf; info: GameInfo; moves: number; added: string; collection: string | null; /** Position after 60 moves or the last. */ thumb: string; analysed: boolean; /** Played here, and it can still go on. */ unfinished: boolean }
+export interface LibraryGame { id: string; shelf: Shelf; info: GameInfo; moves: number; added: string; collection: string | null; /** Position after 60 moves or the last. */ thumb: string; analysed: boolean; /** Played here, and not over: it can still go on. */ unfinished: boolean }
 export interface LibraryQuery { shelf: Shelf | null; text: string; collection: string | null; size: number | null; offset: number; limit: number }
 export interface LibraryPage { total: number; games: LibraryGame[]; collections: { name: string; count: number }[] }
 export interface Pack { id: string; name: string; text: string; bytes: number; games: number | null; installed: boolean; source: string; terms: string }

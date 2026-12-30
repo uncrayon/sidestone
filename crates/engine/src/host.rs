@@ -215,6 +215,17 @@ impl Engine {
         self.0.process(Slot::Human, size).await.map(drop)
     }
 
+    /// Stops the human-like network at once, unless a game needs it.
+    pub async fn dismiss_opponent(&self) {
+        let at = Slot::Human as usize;
+        let mut seat = self.0.seats[at].lock().await;
+        if self.0.opponent.load(Relaxed) { return }
+        if let Some(p) = seat.process.take() {
+            self.0.retire(at, &p).await;
+            self.0.publish();
+        }
+    }
+
     /// For tests: looks after the engines more often.
     #[doc(hidden)]
     pub fn look_after_every(&self, time: Duration) { *self.0.look_after.lock().unwrap() = time; }

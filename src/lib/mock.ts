@@ -257,6 +257,9 @@ let revision = 0;
 function view(g: Game): GameView {
   const n = g.nodes[g.at];
   const a = analysisOf(g);
+  // The two newest moves can go, as in game.rs.
+  const tip = g.nodes[Math.max(...g.main)].depth;
+  if (g.twoPeople) for (const t of g.thread) if (t.kind === "note") t.canTakeBack = !g.ended && t.note.verdict !== null && t.moveNumber > tip - 2;
   const line: MoveItem[] = path(g).map((i) => {
     const m = g.nodes[i];
     return { node: i, number: m.depth, color: m.color, point: m.point, verdict: m.verdict ?? (m.score === null ? null : "good"), loss: m.loss, scoreAfter: m.score, key: m.key };
@@ -412,8 +415,9 @@ const commands: Record<string, (a: never) => unknown> = {
     return view(game);
   },
   game_open: ({ id }: { id: string }) => view((game = openGame(id))),
-  game_play: ({ point }: { point: string }) => {
+  game_play: ({ point, last }: { point: string; last?: number }) => {
     const g = need();
+    if (g.twoPeople && !g.ended && last !== undefined && last !== Math.max(...g.main)) throw "The game has gone on since then, so this move was not played.";
     if (g.kind === "play" && !g.ended && !g.twoPeople && toPlay(g) !== g.you) throw "Wait for the other player's move.";
     const n = append(g, g.at, toPlay(g), point);
     if (n === null) throw point === g.nodes[g.at].ko ? "Ko: play somewhere else first, then you may take back." : "That point is not free to play.";
@@ -445,8 +449,6 @@ const commands: Record<string, (a: never) => unknown> = {
       g.main.delete(gone);
     }
     g.thread = g.thread.filter((t) => t.moveNumber <= g.nodes[g.at].depth);
-    // The two newest moves can go, as in game.rs.
-    if (g.twoPeople) for (const t of g.thread) if (t.kind === "note") t.canTakeBack = t.note.verdict !== null && t.moveNumber > g.nodes[g.at].depth - 2;
     thinking = false;
     return view(g);
   },

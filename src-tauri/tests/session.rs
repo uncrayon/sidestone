@@ -178,14 +178,20 @@ async fn two_people_play_save_and_go_on_with_no_engine_at_all() {
     let id = app.save(false).await.unwrap().unwrap();
     app.close().await;
 
-    let (app, _) = start(&dir);
+    let (app, events) = start(&dir);
     let library = app.library().await.unwrap();
     assert!(library.get(&id).unwrap().unfinished);
     let v = app.open_game(id.clone()).await.unwrap();
     assert_eq!((v.two_people, v.ended, v.move_number, v.saved), (true, false, 2, true));
-    app.play("pass").unwrap();
+    let seen = app.current().unwrap().node;
+    app.play_after("pass", Some(seen)).unwrap();
+    assert!(app.play_after("pass", Some(seen)).is_err(), "a double click is one pass");
     let v = app.play("pass").unwrap();
-    assert!(v.ended && v.result.is_none());
+    assert!(v.ended && v.result.is_none() && !v.saved);
+    // The game saves itself, and says so: otherwise the review goes on offering to save it.
+    events.lock().unwrap().clear();
+    wait(&app, 15, "the word that it is saved", |_| events.lock().unwrap().iter().any(|(n, v)| n == "game://changed" && v["saved"] == true).then_some(())).await;
+    assert!(!library.get(&id).unwrap().unfinished, "it waits for its count, but nobody can play on");
     let texts: Vec<_> = v.thread.iter().filter_map(|e| match e { ThreadEntry::Note { note, .. } => Some(note.text.as_str()), _ => None }).collect();
     assert_eq!(texts, ["If Black passes too, the game ends and is counted. If not, Black plays on.", "It could not be counted yet. It is counted as soon as the engine runs."]);
     let review = app.review(None).await.unwrap();
@@ -200,15 +206,39 @@ async fn two_people_play_save_and_go_on_with_no_engine_at_all() {
         assert!(app.resign().is_err());
     }
     app.close().await;
-    assert!(library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap().games.iter().all(|g| g.unfinished == (g.id == id)));
+    assert!(library.list(&sidestone_library::LibraryQuery { limit: 10, ..Default::default() }).unwrap().games.iter().all(|g| !g.unfinished));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+fn human_runs(b: &Bench) -> bool {
+    let home = b.dir.to_string_lossy().into_owned();
+    std::fs::read_dir("/proc").unwrap().flatten().any(|e| std::fs::read(e.path().join("cmdline")).is_ok_and(|c| {
+        let line = String::from_utf8_lossy(&c);
+        line.contains(&home) && line.contains("-human-model")
+    }))
+}
+
+#[cfg(target_os = "linux")]
+async fn until(seconds: u64, what: &str, there: impl Fn() -> bool) {
+    let from = Instant::now();
+    while !there() {
+        assert!(from.elapsed() < Duration::from_secs(seconds), "{what}: not after {seconds} s");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn both_of_two_people_hear_about_their_blunders_and_the_game_is_counted() {
     let Some(b) = bench("pair").await else { return };
     let app = &b.app;
+    // The window for a new game shows Sidestone first and loads its network. Two people need none.
+    app.prepare_opponent(Some(9));
+    #[cfg(target_os = "linux")]
+    until(60, "the human-like network", || human_runs(&b)).await;
     app.new_game(two_people(9)).await.unwrap();
+    #[cfg(target_os = "linux")]
+    until(10, "room for the others", || !human_runs(&b)).await;
     // Black's first move on the edge is answered at once with one by White.
     for p in ["E5", "E3", "A1", "J9"] { app.play(p).unwrap(); }
     wait(app, 90, "a note for each side", |v| {

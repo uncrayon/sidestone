@@ -63,11 +63,12 @@ export function on<K extends keyof Events>(event: K, handler: (payload: Events[K
 
 export const api = {
   gameCurrent: () => call<GameView | null>("game_current"),
-  /** Gets the opponent ready while the person still chooses. */
-  gamePrepare: (size: number) => call<void>("game_prepare", { size }),
+  /** Gets the opponent ready while the person still chooses. Null when two people will play: then it makes room at once. */
+  gamePrepare: (size: number | null) => call<void>("game_prepare", { size }),
   gameNew: (options: NewGame) => call<GameView>("game_new", { options }),
   gameOpen: (id: string) => call<GameView>("game_open", { id }),
-  gamePlay: (point: string) => call<GameView>("game_play", { point }),
+  /** `last` is the newest move the person saw. With two people nothing is played when the game has gone on since. */
+  gamePlay: (point: string, last?: number) => call<GameView>("game_play", { point, last }),
   /** With two people: the move to take back, and the last one the person saw. Nothing happens when the game has gone on since. */
   gameUndo: (node?: number, last?: number) => call<GameView>("game_undo", { node, last }),
   gameResign: () => call<GameView>("game_resign"),

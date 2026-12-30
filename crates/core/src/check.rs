@@ -12,7 +12,7 @@ mod text;
 use crate::board::Position;
 use crate::types::{Analysis, Color, MoveFacts, PositionFacts};
 use std::collections::HashSet;
-use text::{GENERAL, Named, Sentence, Word, bullet, named_points, sentences, words};
+use text::{GENERAL, Named, Sentence, THEY, Word, bullet, named_points, sentences, words};
 
 /// Leads, from Black's side, and Black's chances, 0 to 1.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -186,11 +186,14 @@ fn run(text: &str, known: &Known) -> Checked {
             let points = named_points(sentence, &words, known.position.size());
             let named = points.iter().all(|p| p.at.is_some() && known.allowed.contains(&p.text));
             let foreign = language::foreign(language::count(&words, &points)).unwrap_or(whole);
-            let right = if foreign { language::numbers_are_known(sentence, known) } else { readings(known.you, &words).iter().all(|&you| {
-                let known = &Known { you, ..*known };
-                let text = Sentence::new(sentence, &words, &points, known.position, you);
-                stones::stones_are_right(&text, known, &chains) && score::scores_are_right(&text, known)
-            }) };
+            let right = if foreign { language::numbers_are_known(sentence, known) } else {
+                let tried = readings(known.you, &words);
+                let true_for = |you| {
+                    let mut text = Sentence::new(sentence, &words, &points, known.position, you, known.you.is_none() && you.is_some());
+                    stones::stones_are_right(&text, known, &chains) && { text.people = true; score::scores_are_right(&text, known) }
+                };
+                tried.iter().all(|&you| true_for(you))
+            };
             if named && right {
                 out.unread |= foreign;
                 kept.push_str(&marked(sentence, &points, &mut out.points));
@@ -216,15 +219,16 @@ fn run(text: &str, known: &Known) -> Checked {
     out
 }
 
-/// Who "you" may be in this sentence.
+/// Who "you" may be in this sentence. When nobody knows, both sides are tried, and `Sentence` finds
+/// out whom "you", "they" and "the opponent" mean where the sentence itself says so.
 fn readings(you: Option<Color>, words: &[Word]) -> &'static [Option<Color>] {
+    const BOTH: &[Option<Color>] = &[Some(Color::Black), Some(Color::White)];
     let says = |list: &[&str]| words.iter().any(|w| list.contains(&w.text.as_str()));
     match you {
-        Some(Color::Black) => &[Some(Color::Black)],
-        Some(Color::White) => &[Some(Color::White)],
-        // "The game is lost" speaks to somebody as well. "Black pushes the opponent back" says itself
-        // whose opponent it is.
-        None if says(&["you", "your", "yours"]) || says(&["opponent", "they", "won", "lost"]) && !says(&["black", "white"]) => &[Some(Color::Black), Some(Color::White)],
+        Some(Color::Black) => &BOTH[..1],
+        Some(Color::White) => &BOTH[1..],
+        // "The game is lost" speaks to somebody as well.
+        None if says(&["you", "your", "yours", "opponent"]) || says(&THEY) || says(&["won", "lost"]) => BOTH,
         None => &[None],
     }
 }

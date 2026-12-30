@@ -2,6 +2,7 @@
 // the few things only the interface knows: which screen, which preview, whether a replay runs.
 import { useSyncExternalStore } from "react";
 import { api, errorText, on } from "./backend";
+import { isLive } from "./board";
 import type { AiProvider, Color, EngineStatus, GameView, Hint, HintStep, NewGame, Settings } from "./types";
 
 export type Screen =
@@ -150,6 +151,8 @@ export async function saveSettings(patch: Partial<Settings>) {
 export const newGame = (options: NewGame) =>
   attempt(async () => {
     receive(await api.gameNew(options));
+    // Whoever plays is past the welcome screen. It would hide this game at the next start.
+    localStorage.setItem("sidestone.welcomed", "yes");
     set({ screen: { name: "game" }, dialog: null });
     void refreshSettings();
   });
@@ -158,11 +161,27 @@ export const openGame = (id: string) =>
     receive(await api.gameOpen(id));
     go({ name: "game" });
   });
-export const play = (point: string) => change(() => api.gamePlay(point));
+/** The newest move of a game of two people as the person sees it. */
+const newest = (game: GameView | null) => (game?.twoPeople && isLive(game) ? game.line[game.line.length - 1]?.node ?? game.node : undefined);
+export const play = (point: string) => change(() => api.gamePlay(point, newest(state.game)));
+
+/** Of two people both press the same button, and the second pass ends the game for good. */
+const PASS_AGAIN = 1000;
+let passed = { game: "", at: 0 };
+export async function pass() {
+  const { game } = state;
+  if (!game) return;
+  const now = Date.now();
+  // The second half of a double click is not the other player's pass.
+  if (game.twoPeople && passed.game === game.id && now - passed.at < PASS_AGAIN) return;
+  passed = { game: game.id, at: now };
+  await play("pass");
+}
 /** Takes back the person's last move, or with two people the last one, or the move of this node and the one after it. */
 export const undo = (node?: number) =>
   change(() => {
     const { game } = state;
+    passed.at = 0;
     const last = game?.twoPeople ? game.line[game.line.length - 1]?.node : undefined;
     return last === undefined ? api.gameUndo() : api.gameUndo(node ?? last, last);
   });

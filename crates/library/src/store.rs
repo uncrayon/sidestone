@@ -32,7 +32,7 @@ const SCHEMA: &str = "
 CREATE TABLE game(
     n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, shelf INTEGER NOT NULL, size INTEGER NOT NULL,
     moves INTEGER NOT NULL, added INTEGER NOT NULL, date TEXT NOT NULL, hash TEXT NOT NULL,
-    source TEXT, analysed INTEGER NOT NULL, played INTEGER NOT NULL, stamp TEXT, search TEXT NOT NULL);
+    source TEXT, analysed INTEGER NOT NULL, open INTEGER NOT NULL, stamp TEXT, search TEXT NOT NULL);
 CREATE INDEX game_order ON game(added DESC, date, n);
 CREATE INDEX game_shelf ON game(shelf, added DESC, date, n);
 CREATE INDEX game_hash ON game(hash);
@@ -72,8 +72,8 @@ pub struct LibraryGame {
     pub thumb: String,
     /// All its moves have been checked by the strong network.
     pub analysed: bool,
-    /// A game played here, against the engine or by two people, that can still be played on or
-    /// waits for its count. The names in a file prove nothing.
+    /// A game played here, against the engine or by two people, that can still be played on. After
+    /// two passes it cannot, also while it waits for its count. The names in a file prove nothing.
     pub unfinished: bool,
 }
 
@@ -123,19 +123,19 @@ impl Sidecar {
         nodes.len() as u32
     }
 
-    /// A game played here, unlike a record.
-    fn played(&self) -> bool {
-        self.thread["player"].is_object()
+    /// A game played here, unlike a record, that is not over.
+    fn open(&self) -> bool {
+        self.thread["player"].is_object() && self.thread["ended"] != true
     }
 
     fn about(&self) -> About {
-        About { checked: self.checked(), played: self.played() }
+        About { checked: self.checked(), open: self.open() }
     }
 }
 
 /// What the index takes from the notes of a game.
 #[derive(Debug, Clone, Copy, Default)]
-struct About { checked: u32, played: bool }
+struct About { checked: u32, open: bool }
 
 /// What came of adding a game from outside.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,8 +183,24 @@ impl Library {
         let write = connect(&path).map_err(index_error)?;
         let read = connect(&path).map_err(index_error)?;
         let library = Library { dir: dir.to_path_buf(), read: Mutex::new(read), write: Mutex::new(write) };
+        library.upgrade()?;
         library.sync()?;
         Ok(library)
+    }
+
+    /// Adds to the index of version 0.1.0 what the notes say. Made anew it would lose when each game
+    /// came here, and with that the order of the list.
+    fn upgrade(&self) -> Result<()> {
+        let mut db = lock(&self.write);
+        let tx = db.transaction().map_err(index_error)?;
+        if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map_err(index_error)? == SCHEMA_VERSION { return Ok(()) }
+        tx.execute_batch("ALTER TABLE game ADD COLUMN open INTEGER NOT NULL DEFAULT 0").map_err(index_error)?;
+        for (id, _) in files_in(&self.dir.join("notes"), "json") {
+            let open = self.sidecar(&id).ok().flatten().is_some_and(|s| s.open());
+            if open { tx.execute("UPDATE game SET open = 1 WHERE id = ?", [id]).map_err(index_error)?; }
+        }
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(index_error)?;
+        tx.commit().map_err(index_error)
     }
 
     /// Forgets the index and reads every game again.
@@ -365,7 +381,7 @@ impl Library {
         let db = lock(&self.write);
         write_atomic(&self.notes_path(id), &bytes, true).map_err(|e| format!("Could not save the notes: {e}"))?;
         let about = sidecar.about();
-        db.execute("UPDATE game SET analysed = moves > 0 AND ? >= moves, played = ? WHERE id = ?", params![about.checked, about.played, id]).map_err(index_error)?;
+        db.execute("UPDATE game SET analysed = moves > 0 AND ? >= moves, open = ? WHERE id = ?", params![about.checked, about.open, id]).map_err(index_error)?;
         Ok(())
     }
 
@@ -558,7 +574,7 @@ impl Row {
     }
 }
 
-const CARD: &str = "id, shelf, moves, added, analysed, played, info, thumb, size,
+const CARD: &str = "id, shelf, moves, added, analysed, open, info, thumb, size,
     (SELECT name FROM member JOIN collection USING(c) WHERE member.n = game.n ORDER BY key = 'games' LIMIT 1)";
 
 fn read_card(r: &rusqlite::Row) -> rusqlite::Result<LibraryGame> {
@@ -585,7 +601,7 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version == 0 {
         db.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
-    } else if version != SCHEMA_VERSION {
+    } else if !(1..=SCHEMA_VERSION).contains(&version) {
         return Err(rusqlite::Error::InvalidQuery);
     }
     db.query_row("SELECT count(*) FROM collection", [], |_| Ok(()))?;
@@ -594,15 +610,15 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
 
 fn put_row(tx: &Transaction, id: &str, row: &Row, added: i64, stamp: Option<&str>, about: About) -> rusqlite::Result<i64> {
     let shelf = shelf_number(if id.starts_with('m') { Shelf::Local } else { Shelf::Downloaded });
-    // `added`, `analysed` and `played` stay as they were when the game is already here.
+    // `added`, `analysed` and `open` stay as they were when the game is already here.
     let n = tx
         .prepare_cached(
-            "INSERT INTO game(id, shelf, size, moves, added, date, hash, source, analysed, played, stamp, search)
+            "INSERT INTO game(id, shelf, size, moves, added, date, hash, source, analysed, open, stamp, search)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET size = ?3, moves = ?4, date = ?6, hash = ?7, source = ?8, stamp = ?11, search = ?12
              RETURNING n",
         )?
-        .query_row(params![id, shelf, row.size, row.moves, added, row.date, row.hash, row.source, row.moves > 0 && about.checked >= row.moves, about.played, stamp, row.search], |r| r.get(0))?;
+        .query_row(params![id, shelf, row.size, row.moves, added, row.date, row.hash, row.source, row.moves > 0 && about.checked >= row.moves, about.open, stamp, row.search], |r| r.get(0))?;
     tx.prepare_cached("INSERT OR REPLACE INTO card(n, info, thumb) VALUES(?, ?, ?)")?.execute(params![n, row.info, row.thumb])?;
     Ok(n)
 }
@@ -921,6 +937,33 @@ mod tests {
         assert_eq!(state(&library), [true, true, false]);
         library.save(Some(&ours), &tree("(;PB[Anna]PW[Ben]SZ[9]RE[B+R];B[ee])")).unwrap();
         assert_eq!(state(&library), [false, true, false]);
+        // Both passed, and there was no engine to count: it is over all the same.
+        library.set_sidecar(&mine, &Sidecar { thread: json!({ "player": { "you": null, "rank": "" }, "ended": true }), analyses: json!({}) }).unwrap();
+        assert_eq!(state(&library), [false, false, false]);
+        library.rebuild().unwrap();
+        assert_eq!(state(&library), [false, false, false]);
+    }
+
+    #[test]
+    fn an_index_of_the_first_version_keeps_its_order_and_learns_which_games_go_on() {
+        let dir = Folder::new("upgrade");
+        let library = Library::open(&dir).unwrap();
+        install(&library, &[SHUSAKU, SHUSAKU_2]);
+        let ogs = new_id_of(library.add(Shelf::Downloaded, &[tree("(;SZ[9]PB[c]SO[https://online-go.com/game/7];B[aa])")]).unwrap());
+        let mine = library.save(None, &tree("(;PB[You]PW[Sidestone]SZ[9];B[cc])")).unwrap();
+        library.set_sidecar(&mine, &Sidecar { thread: json!({ "player": { "you": "black", "rank": "10k" }, "ended": false }), analyses: json!({}) }).unwrap();
+        // Long ago the collection, then the two others, and the index as version 0.1.0 leaves it.
+        lock(&library.write).execute_batch("UPDATE game SET added = 1000; UPDATE game SET added = 2000 WHERE stamp IS NOT NULL; ALTER TABLE game DROP COLUMN open; PRAGMA user_version = 1").unwrap();
+        drop(library);
+        for _ in 0..2 {
+            let library = Library::open(&dir).unwrap();
+            let list = library.list(&all("")).unwrap().games;
+            assert_eq!(list.iter().map(|g| g.added == iso_time(2000)).collect::<Vec<_>>(), [true, true, false, false]);
+            assert!(list[..2].iter().any(|g| g.id == ogs));
+            assert_eq!(list.iter().filter(|g| g.unfinished).map(|g| &g.id).collect::<Vec<_>>(), [&mine]);
+            library.set_sidecar(&mine, &Sidecar { thread: json!({ "player": { "you": "black", "rank": "10k" } }), analyses: json!({}) }).unwrap();
+            library.save(None, &tree("(;SZ[9];B[aa])")).map(|id| library.delete(&[id])).unwrap().unwrap();
+        }
     }
 
     #[test]

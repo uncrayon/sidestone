@@ -79,6 +79,8 @@ pub struct App {
     wording: Semaphore,
     /// The person was told that the game could not be saved, and it still can't.
     save_failed: AtomicBool,
+    /// The window for a new game asks for an opponent of a rank.
+    expecting: AtomicBool,
     opening: tokio::sync::Mutex<()>,
     saving: tokio::sync::Mutex<Option<Instant>>,
 }
@@ -106,6 +108,7 @@ impl App {
             telling: AtomicBool::new(false),
             wording: Semaphore::new(1),
             save_failed: AtomicBool::new(false),
+            expecting: AtomicBool::new(false),
             opening: tokio::sync::Mutex::default(),
             saving: tokio::sync::Mutex::default(),
         })
@@ -227,8 +230,10 @@ impl App {
         let mut tree = Tree::new(&info).map_err(|e| e.to_string())?;
         tree.set_start(&stones).map_err(|e| e.to_string())?;
         let game = Game::start(self.next(), tree, player, &settings);
+        let two_people = game.two_people();
         self.close().await;
         self.take_in(game);
+        if two_people { self.prepare_opponent(None) }
         self.view()
     }
 
@@ -270,12 +275,18 @@ impl App {
     }
 
     /// The window for a new game is open. The human-like network takes seconds to load, so it starts
-    /// now, unless a game that goes on needs it as it is.
-    pub fn prepare_opponent(self: &Arc<Self>, size: u8) {
+    /// now, unless a game that goes on needs it as it is. Without a size it makes room at once: two
+    /// people are going to play, and their computer may be a small one.
+    pub fn prepare_opponent(self: &Arc<Self>, size: Option<u8>) {
         if self.game.lock().unwrap().as_ref().is_some_and(plays_a_rank) { return }
         let app = self.clone();
-        // If it fails, the game itself will say so.
-        tokio::spawn(async move { let _ = app.engine.prepare_opponent(size).await; });
+        self.expecting.store(size.is_some(), Ordering::SeqCst);
+        tokio::spawn(async move {
+            // If it fails, the game itself will say so.
+            if let Some(size) = size { let _ = app.engine.prepare_opponent(size).await; }
+            // The choice may have changed while it started.
+            if !app.expecting.load(Ordering::SeqCst) { app.engine.dismiss_opponent().await }
+        });
     }
 
     /// Ends the open game's work and writes it down.
@@ -314,8 +325,11 @@ impl App {
 
     // --- What the person does ------------------------------------------------------------------
 
-    pub fn play(self: &Arc<Self>, point: &str) -> Result<GameView, String> {
-        let generation = self.open(|g| g.play(point).map(|()| g.generation))?;
+    pub fn play(self: &Arc<Self>, point: &str) -> Result<GameView, String> { self.play_after(point, None) }
+
+    /// `last` is the newest move the person saw.
+    pub fn play_after(self: &Arc<Self>, point: &str, last: Option<NodeId>) -> Result<GameView, String> {
+        let generation = self.open(|g| g.nothing_since(last).and_then(|()| g.play(point)).map(|()| g.generation))?;
         self.after_change(generation);
         self.view()
     }
@@ -864,13 +878,13 @@ impl App {
         // After a failure too, so that it is not tried again at once.
         *last = Some(Instant::now());
         let (id, saved) = saved?;
-        let first = self.with(generation, |g| {
-            let before = g.library_id.clone();
+        let news = self.with(generation, |g| {
+            let before = (g.library_id.is_some(), g.saved());
             g.was_saved(saved);
-            before.is_none()
+            before != (true, g.saved())
         });
         if moves { self.tell("library://changed", Value::Null) }
-        if asked || first == Some(true) { self.tell_now() }
+        if asked || news == Some(true) { self.tell_now() }
         Ok(Some(id))
     }
 

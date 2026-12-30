@@ -52,11 +52,12 @@ export function NewGame({ settings, onClose }: { settings: Settings; onClose: ()
   const change = (patch: Partial<typeof o>) => setO((old) => ({ ...old, ...patch }));
   const komi = komiFor(o.rules, o.handicap);
   const max = o.size === 9 ? 5 : 9;
-  // The human-like network takes seconds to load, so it starts now. If it can't, the game says so.
+  // The human-like network takes seconds to load, so it starts now. If it can't, the
+  // game says so. Two people do not need it, and it makes room for them.
   const ranked = !two && o.opponentRank !== "max" && engine?.humanAvailable !== false;
   useEffect(() => {
-    if (ranked) api.gamePrepare(o.size).catch(() => {});
-  }, [ranked, o.size]);
+    if (ranked || two) api.gamePrepare(ranked ? o.size : null).catch(() => {});
+  }, [ranked, two, o.size]);
   const start = async () => {
     setBusy(true);
     await newGame({ ...o, komi, ...(two && { names }) });

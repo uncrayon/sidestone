@@ -202,11 +202,21 @@ const PERHAPS: [&str; 14] =
 const PAST: [&str; 9] = ["was", "were", "had", "before", "earlier", "previously", "led", "used", "originally"];
 const NOT: [&str; 6] = ["not", "never", "no", "nobody", "neither", "nor"];
 
+/// Words for a player that was spoken of before.
+pub const THEY: [&str; 8] = ["they", "them", "he", "she", "him", "their", "his", "her"];
+
 pub struct Sentence<'a> {
     pub s: &'a str,
     pub words: &'a [Word],
     pub points: &'a [Named],
-    pub you: Option<Color>,
+    /// Who "you" is. While nobody knows, one of the two sides is tried here.
+    you: Option<Color>,
+    /// `you` is only tried.
+    tried: bool,
+    /// The sentence itself says who "you" is, from this word on: "if you are Black", "as White, you".
+    told: Vec<(usize, Color)>,
+    /// "They" speaks of a player, as in talk about the score, and not of stones.
+    pub people: bool,
     /// The first word of each part.
     parts: Vec<usize>,
     /// For each part, whether an earlier one says "if White plays R16".
@@ -221,8 +231,9 @@ pub struct Side {
 }
 
 impl<'a> Sentence<'a> {
-    pub fn new(s: &'a str, words: &'a [Word], points: &'a [Named], position: &Position, you: Option<Color>) -> Self {
-        let mut t = Self { s, words, points, you, parts: vec![0], given: vec![false] };
+    pub fn new(s: &'a str, words: &'a [Word], points: &'a [Named], position: &Position, you: Option<Color>, tried: bool) -> Self {
+        let mut t = Self { s, words, points, you, tried, told: vec![], people: false, parts: vec![0], given: vec![false] };
+        if tried { t.told = (0..words.len()).filter_map(|i| Some((i, t.tells(i)?))).collect() }
         let starts: Vec<usize> = (1..words.len()).filter(|&i| t.starts_part(i)).collect();
         t.parts.extend(starts);
         let mut given = vec![];
@@ -255,7 +266,7 @@ impl<'a> Sentence<'a> {
         let empty = |i: usize| self.named(i).and_then(|p| p.at).is_some_and(|at| position.at(at).is_none());
         let open = (from..to).any(empty);
         (from..to).any(|i| {
-            self.is(i, &IMAGINE) && !(i > 0 && self.is(i - 1, &["at", "all"]))
+            self.is(i, &IMAGINE) && !self.asks_who(i) && !(i > 0 && self.is(i - 1, &["at", "all"]))
                 || self.is(i, &["after"]) && ((i..to).any(empty) || (i..to).any(|j| self.is(j, &["play", "plays", "captures", "takes"])))
                 || open && (self.is(i, &["plays", "line", "sequence", "variation"]) || self.is(i, &["play", "playing"]) && (i == from || self.side(i - 1).is_some()))
         })
@@ -317,7 +328,7 @@ impl<'a> Sentence<'a> {
         given
             || tried && !self.is(first + 1, &BE)
             || self.is(first + 1, &["was"]) && tried
-            || part.clone().any(|j| (j < i && self.is(j, &PERHAPS)) || self.is(j, &IMAGINE) && !at_once(j) && (j < i || !self.is(j, &["when", "say"])))
+            || part.clone().any(|j| (j < i && self.is(j, &PERHAPS)) || self.is(j, &IMAGINE) && !at_once(j) && !self.asks_who(j) && (j < i || !self.is(j, &["when", "say"])))
             || part.clone().any(|j| self.is(j, &["after"])) && self.imagines(part.start, part.end, position)
     }
 
@@ -334,7 +345,9 @@ impl<'a> Sentence<'a> {
 
     /// The part denies what is said at word `i`.
     pub fn denied(&self, i: usize) -> bool {
-        (self.part(i).start..i).any(|j| self.is(j, &NOT) && !self.is(j + 1, &["doubt", "question", "only", "wonder"]))
+        // "Far from lost"
+        i > 1 && self.is(i - 1, &["from"]) && self.is(i - 2, &["far"])
+            || (self.part(i).start..i).any(|j| self.is(j, &NOT) && !self.is(j + 1, &["doubt", "question", "only", "wonder"]))
     }
 
     pub fn named(&self, i: usize) -> Option<&Named> {
@@ -365,8 +378,8 @@ impl<'a> Sentence<'a> {
             "black" => Color::Black,
             "white" => Color::White,
             "your" if self.is(i + 1, &["opponent"]) => return None,
-            "you" | "your" | "yours" => self.you?,
-            "opponent" => self.you?.other(),
+            "you" | "your" | "yours" => self.you_at(i)?,
+            "opponent" => self.opponent(i)?,
             _ => return None,
         };
         Some(Side { color, possessive: w.possessive || matches!(w.text.as_str(), "your" | "yours") })
@@ -374,8 +387,65 @@ impl<'a> Sentence<'a> {
 
     /// As `side`, and "they" for the opponent.
     pub fn person(&self, i: usize) -> Option<Side> {
-        let other = || Some(Side { color: self.you?.other(), possessive: self.is(i, &["their", "his", "her"]) });
-        self.side(i).or_else(|| if self.is(i, &["they", "them", "he", "she", "him", "their", "his", "her"]) { other() } else { None })
+        self.side(i).or_else(|| Some(Side { color: self.they(i).filter(|_| self.is(i, &THEY))?, possessive: self.is(i, &["their", "his", "her"]) }))
+    }
+
+    // --- Who is meant when nobody knows who "you" is ---
+
+    /// Who "you" is at word `i`.
+    pub fn you_at(&self, i: usize) -> Option<Color> {
+        self.told.iter().rev().find(|(j, _)| *j <= i).or(self.told.first()).map(|(_, c)| *c).or(self.you)
+    }
+
+    /// Whether it is certain to whom a sentence such as "the game is lost" speaks.
+    pub fn knows_you(&self) -> bool {
+        !self.tried || !self.told.is_empty()
+    }
+
+    /// "If you are Black", "when you play White", "as Black, you": word `i` is the colour's.
+    fn tells(&self, i: usize) -> Option<Color> {
+        let color = match self.words[i].text.as_str() { "black" => Color::Black, "white" => Color::White, _ => return None };
+        if self.words[i].possessive { return None }
+        // "If you play White R16" and "as Black plays there" tell something else.
+        let ends = i + 1 == self.words.len() || self.gap(i).trim_start().starts_with([',', '.', ')', ':', ';', '?', '!', '—', '–']) || self.is(i + 1, &["you", "your", "and", "then"]);
+        if !ends { return None }
+        let before = |i: usize, list: &[&str]| i > 0 && self.is(i - 1, list);
+        if before(i, &["as"]) && self.has(&["you", "your"]) && !before(i - 1, &["same", "well", "far", "soon", "long"]) { return Some(color) }
+        let from = (0..i).rev().find(|&j| !self.is(j, &["are", "play", "playing", "hold", "holding", "have", "take", "taking", "with", "as", "the"]))?;
+        (from + 1 < i && self.is(from, &["you"]) && before(from, &["if", "when", "assuming"])).then_some(color)
+    }
+
+    /// This "if" only asks who the reader is. The board stays as it is.
+    fn asks_who(&self, i: usize) -> bool {
+        self.is(i + 1, &["you"]) && self.told.iter().any(|(j, _)| *j > i && self.part(i).contains(j))
+    }
+
+    /// The colour named before word `i`, if it is only one.
+    fn named_before(&self, i: usize) -> Option<Color> {
+        let named = |c: &str| self.words[..i].iter().any(|w| w.text == c);
+        match (named("black"), named("white")) {
+            (true, false) => Some(Color::Black),
+            (false, true) => Some(Color::White),
+            _ => None,
+        }
+    }
+
+    /// "White's opponent", "Black is strong, but the opponent ...". With two colours it can be either.
+    fn opponent(&self, i: usize) -> Option<Color> {
+        if !self.tried || i > 0 && self.is(i - 1, &["your"]) { return Some(self.you_at(i)?.other()) }
+        let owner = i.checked_sub(1).map(|j| &self.words[j]).filter(|w| w.possessive && matches!(w.text.as_str(), "black" | "white"));
+        if let Some(w) = owner { return Some(if w.text == "black" { Color::White } else { Color::Black }) }
+        Some(if self.told.is_empty() { self.named_before(i) } else { None }.or(self.you_at(i))?.other())
+    }
+
+    /// "White is solid, and they lead": the side that was named, or the opponent of "you".
+    fn they(&self, i: usize) -> Option<Color> {
+        let other = self.you_at(i).map(Color::other);
+        if !self.tried || !self.told.is_empty() { return other }
+        let colours = self.has(&["black", "white"]);
+        // Beside a colour "they" may be stones, and what is said of those is checked without it.
+        if !self.people { return other.filter(|_| !colours && self.is(i, &["they"])) }
+        self.named_before(i).or(other)
     }
 
     /// The side named last before word `i` in its part, and where.

@@ -625,6 +625,13 @@ impl Game {
         }
     }
 
+    /// Whether `last`, the newest move the person saw, still is that. With two people a second click
+    /// that comes too fast would otherwise move for the other side.
+    pub fn nothing_since(&self, last: Option<NodeId>) -> Result<(), String> {
+        let gone_on = self.live() && self.two_people() && last.is_some_and(|last| last != self.main_end);
+        if gone_on { Err("The game has gone on since then, so this move was not played.".into()) } else { Ok(()) }
+    }
+
     /// Plays for the side to move at the current position.
     pub fn play(&mut self, point: &str) -> Result<(), String> {
         let position = self.position(self.current);
@@ -1196,6 +1203,7 @@ impl Game {
         let line = self.line(self.main_end);
         let reading = self.phase(&line);
         let (title, advice) = match reading.phase {
+            Phase::Middle if self.last_phase_notice() == Some(ENDGAME) && self.two_people() => (FIGHT, "Each side should look after its stones that are in danger before it goes back to the borders."),
             Phase::Middle if self.last_phase_notice() == Some(ENDGAME) => (FIGHT, "Look after the stones that are in danger before you go back to the borders."),
             Phase::Middle if self.two_people() => (MIDDLE, "Each side should look after its own weak groups first, then lean on the other's."),
             Phase::Middle => (MIDDLE, "Look after your weak groups first, then lean on your opponent's."),
@@ -1317,7 +1325,7 @@ impl Game {
     // --- Saving --------------------------------------------------------------------------------
 
     /// A game played here saves itself. A record counts as changed once moves were tried in it.
-    fn saved(&self) -> bool {
+    pub fn saved(&self) -> bool {
         self.library_id.is_some() && (self.live() || self.saved_tree == self.tree_version)
     }
 
@@ -1656,6 +1664,41 @@ mod tests {
         let line = g.line(g.tip());
         g.play("D7").unwrap();
         assert!(g.undo(Some((line[1], g.tip()))).is_err());
+    }
+
+    #[test]
+    fn a_click_that_was_meant_for_one_side_never_moves_for_the_other() {
+        let mut g = two_people(9);
+        let seen = Some(g.tip());
+        assert!(g.nothing_since(seen).is_ok());
+        g.play("pass").unwrap();
+        // The second half of a double click saw the board before the first pass.
+        assert!(g.nothing_since(seen).unwrap_err().contains("gone on"));
+        assert!(g.nothing_since(Some(g.tip())).is_ok() && g.nothing_since(None).is_ok());
+        // Against the engine the turn itself says no.
+        let mut g = new_game(9, Color::Black);
+        g.play("pass").unwrap();
+        assert!(g.nothing_since(Some(0)).is_ok());
+    }
+
+    #[test]
+    fn every_phase_notice_speaks_to_both_of_two_people() {
+        let settings = Settings::default();
+        // The notice of the endgame was given, and the first moves of a middle game follow it.
+        for two in [true, false] {
+            let mut g = if two { two_people(9) } else { new_game(9, Color::Black) };
+            for p in ["C3", "G7", "C7", "G3", "E5", "E3", "E7", "C5", "G5", "D4", "F6", "F4", "D6", "H5", "B5", "E2", "E8", "C4"] {
+                let (tip, color) = (g.tip(), g.position(g.tip()).to_play());
+                let node = g.append(tip, color, p.into()).unwrap();
+                g.go(node).unwrap();
+                g.hear(node, Analysis { score_stdev: 12.0, ..says(9, Depth::Checked, 0.0, "E5") });
+            }
+            g.notice(g.tip(), ENDGAME, String::new(), vec![]);
+            g.announce_phase();
+            let v = g.view(&settings, 1);
+            let Some(ThreadEntry::Note { note, .. }) = v.thread.iter().rfind(|e| matches!(e, ThreadEntry::Note { note, .. } if note.title == FIGHT)) else { panic!("{:?}", v.thread) };
+            assert_eq!(note.text.split(' ').any(|w| ["you", "your"].contains(&w)), !two, "{}", note.text);
+        }
     }
 
     #[test]

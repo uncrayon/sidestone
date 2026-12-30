@@ -2,9 +2,17 @@ import { expect, it, vi } from "vitest";
 import type { EngineStatus, GameView } from "./types";
 
 // The panel reaches the window through the store. Here only its words are asked for.
-vi.mock("./backend", () => ({ api: {}, on: () => () => {}, errorText: String, inTauri: false }));
+const sent: unknown[][] = [];
+const api = {
+  gamePlay: async (...args: unknown[]) => { sent.push(args); throw "stop here"; },
+  gameUndo: async () => { throw "stop here"; },
+  gameNew: async () => game({ line: [] }),
+  settingsGet: async () => null,
+};
+vi.mock("./backend", () => ({ get api() { return api; }, on: () => () => {}, errorText: String, inTauri: false }));
 const { mayPlay, playerText, resignText } = await import("./board");
 const { goesWithout } = await import("./engine");
+const store = await import("./store");
 const { suggestions } = await import("./suggest");
 const { checkingText } = await import("../components/PositionPanel");
 
@@ -44,4 +52,36 @@ it("says before the game what is missing, and nothing when all is there", () => 
   for (const state of ["missing", "failed"] as const) expect(goesWithout(engine({ state }))).toMatch(/You can play without it.*no score.*no notes on mistakes/);
   for (const state of ["starting", "tuning"] as const) expect(goesWithout(engine({ state }))).toMatch(/as soon as it runs/);
   expect(goesWithout(engine({ checkedAvailable: false }))).toMatch(/strong network/);
+});
+
+it("takes a double click on Pass as the pass of one side", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { setTimeout: () => 0 });
+  const line = [{ node: 7 }, { node: 9 }] as GameView["line"];
+  store.set({ game: game({ id: "a", line, node: 9 }) });
+  await store.pass();
+  vi.advanceTimersByTime(300);
+  await store.pass();
+  expect(sent).toEqual([["pass", 9]]);
+  // The other player reads what the coach says, and passes too.
+  vi.advanceTimersByTime(900);
+  await store.pass();
+  // Somebody who took it back may pass again at once.
+  await store.undo();
+  await store.pass();
+  expect(sent.length).toBe(3);
+  // Against Sidestone the turn itself guards it, and nothing changes.
+  store.set({ game: game({ id: "b", twoPeople: false, you: "black", line }) });
+  await store.pass();
+  await store.pass();
+  expect(sent.slice(3)).toEqual([["pass", undefined], ["pass", undefined]]);
+  vi.useRealTimers();
+});
+
+it("does not hide a game that was started from the welcome screen at the next start", async () => {
+  const kept: Record<string, string> = {};
+  vi.stubGlobal("localStorage", { setItem: (k: string, v: string) => { kept[k] = v; } });
+  await store.newGame({} as Parameters<typeof store.newGame>[0]);
+  expect(kept["sidestone.welcomed"]).toBe("yes");
+  vi.unstubAllGlobals();
 });

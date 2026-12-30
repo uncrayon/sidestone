@@ -440,6 +440,17 @@ async fn the_opponent_is_ready_early_and_leaves_after_the_game() {
     assert!(s.state == EngineState::Ready && s.message.is_none() && s.human_available, "{s:?}");
     b.engine.look_after_every(Duration::from_secs(5));
     within(60, ask(19)).await;
+    // Sent away it goes at once, unless a game needs it, and comes back when it is asked again.
+    let second = engines_of(&home);
+    b.engine.expect_opponent(true);
+    b.engine.dismiss_opponent().await;
+    assert_eq!(engines_of(&home), second);
+    b.engine.expect_opponent(false);
+    b.engine.dismiss_opponent().await;
+    let gone = Instant::now();
+    while !engines_of(&home).is_empty() { assert!(gone.elapsed() < Duration::from_secs(5), "it is still there"); tokio::time::sleep(Duration::from_millis(20)).await; }
+    assert!(b.engine.status().await.message.is_none());
+    within(60, ask(9)).await;
 }
 
 fn own_networks() -> EngineSettings {

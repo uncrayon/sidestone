@@ -31,7 +31,7 @@ pub async fn game_current(app: Running<'_>) -> Answer<Option<GameView>> { Ok(app
 pub async fn game_new(app: Running<'_>, options: NewGame) -> Answer<GameView> { app.new_game(options).await }
 
 #[tauri::command]
-pub async fn game_prepare(app: Running<'_>, size: u8) -> Answer<()> {
+pub async fn game_prepare(app: Running<'_>, size: Option<u8>) -> Answer<()> {
     app.prepare_opponent(size);
     Ok(())
 }
@@ -40,7 +40,7 @@ pub async fn game_prepare(app: Running<'_>, size: u8) -> Answer<()> {
 pub async fn game_open(app: Running<'_>, id: String) -> Answer<GameView> { app.open_game(id).await }
 
 #[tauri::command]
-pub async fn game_play(app: Running<'_>, point: String) -> Answer<GameView> { app.play(&point) }
+pub async fn game_play(app: Running<'_>, point: String, last: Option<NodeId>) -> Answer<GameView> { app.play_after(&point, last) }
 
 #[tauri::command]
 pub async fn game_undo(app: Running<'_>, node: Option<NodeId>, last: Option<NodeId>) -> Answer<GameView> { app.undo(node.zip(last)) }

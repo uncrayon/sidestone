@@ -146,7 +146,8 @@ fn lead_at(t: &Sentence, k: usize) -> Option<(f64, Color)> {
             let whole = game && t.ends(k + 2) || t.ends(k) && t.back(k, &FILLERS).is_some_and(|j| t.is(j, &["will", "should", "to"]) || t.person(j).is_some_and(|s| !s.possessive));
             // "The game is lost" is said to the person.
             if matches!(w, "won" | "lost") && t.ends(k) && t.near(k, &["game"]) && t.near(k, &BE) && t.before(k).is_none() {
-                return both(if w == "won" { 1.0 } else { -1.0 }, t.you);
+                // To two people "the game is not lost" says nothing that is false for one of them.
+                return if t.knows_you() || !t.denied(k) { both(if w == "won" { 1.0 } else { -1.0 }, t.you_at(k)) } else { None };
             }
             if whole { both(if w.starts_with('w') { 1.0 } else { -1.0 }, subject()) } else { None }
         }
