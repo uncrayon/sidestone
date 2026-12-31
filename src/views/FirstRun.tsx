@@ -53,6 +53,12 @@ export default function FirstRun({ onDone }: { onDone: () => void }) {
           {step < STEPS.length - 1 && <button type="button" className="go-btn go-btn-flat" onClick={onDone}>Skip all</button>}
           <NextButton step={step} settings={settings} onNext={next} />
         </div>
+        {step === 0 && (
+          <label className="go-caption go-dim view-first-look">
+            <input className="go-switch" type="checkbox" role="switch" checked={settings.lookForUpdates} onChange={(e) => void saveSettings({ lookForUpdates: e.target.checked })} />
+            <span>Ask github.com once a day whether there is a newer version. GitHub then sees your internet address, and nothing else about you.</span>
+          </label>
+        )}
         <p className="go-caption go-dim view-later">You can change all of this later in Settings.</p>
       </div>
     </main>

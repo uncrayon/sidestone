@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AiProvider, Color, DownloadProgress, EngineStatus, GameView, Hint, HintStep, LibraryPage, LibraryQuery,
-  NewGame, OgsGame, OgsPlayer, Pack, Review, Settings,
+  NewGame, OgsGame, OgsPlayer, Pack, Review, Settings, UpdateStatus,
 } from "./types";
 
 export interface Events {
@@ -16,6 +16,7 @@ export interface Events {
   "library://changed": null;
   /** Why the open game is not on the disk. Sent once, until a save goes well again. */
   "save://failed": string;
+  "update://changed": UpdateStatus;
 }
 export interface ImportResult { added: number; skipped: { file: string; why: string }[]; /** Library ids of the games found, those that were there already included. */ ids: string[] }
 
@@ -63,6 +64,8 @@ export function on<K extends keyof Events>(event: K, handler: (payload: Events[K
 
 export const api = {
   gameCurrent: () => call<GameView | null>("game_current"),
+  /** The game that was open when the app restarted for an update. */
+  gameResume: () => call<GameView | null>("game_resume"),
   /** Gets the opponent ready while the person still chooses. Null when two people will play: then it makes room at once. */
   gamePrepare: (size: number | null) => call<void>("game_prepare", { size }),
   gameNew: (options: NewGame) => call<GameView>("game_new", { options }),
@@ -103,6 +106,11 @@ export const api = {
   aiProviders: () => call<AiProvider[]>("ai_providers"),
   aiSetKey: (provider: string, key: string) => call<void>("ai_set_key", { provider, key }),
   aiClearKey: (provider: string) => call<void>("ai_clear_key", { provider }),
+  updateStatus: () => call<UpdateStatus>("update_status"),
+  updateLook: () => call<UpdateStatus>("update_look"),
+  updateDownload: () => call<void>("update_download"),
+  /** Restarts the app. It only comes back when that failed. */
+  updateInstall: () => call<void>("update_install"),
 };
 
 /** File windows. In a plain browser there are none: opening returns nothing, saving uses the given name. */

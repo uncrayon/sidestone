@@ -5,6 +5,7 @@ import { ctrl } from "../lib/platform";
 import { go, openGame, saveSettings, set, toast, useStore } from "../lib/store";
 import { Icon } from "./Icon";
 import { Popover } from "./Popover";
+import { useNotice } from "./Update";
 
 const SHORTCUTS: [string, string][] = [
   ["← →", "One move back or forward"], ["↑ ↓", "Ten moves back or forward"], ["Home End", "First or last move"], ["Space", "Start or stop the replay"],
@@ -49,6 +50,8 @@ export function MainMenu({ onClose }: { onClose: () => void }) {
     onClose();
     work();
   };
+  const found = useStore((s) => s.update?.found);
+  const newer = useNotice() !== null;
   const hasMoves = !!game && game.lineLength > 0;
 
   if (keys) {
@@ -73,6 +76,12 @@ export function MainMenu({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <div className="menu-sep" />
+      {newer && found && (
+        <>
+          <button className="menu-item" role="menuitem" onClick={act(() => set({ dialog: "update" }))}><Icon name={found.ready ? "retry" : "gift"} /><b>{found.ready ? `Restart for version ${found.version}` : `Version ${found.version} is available`}</b></button>
+          <div className="menu-sep" />
+        </>
+      )}
       <button className="menu-item" role="menuitem" onClick={act(() => set({ dialog: "newGame" }))}>New game…<kbd>{ctrl}N</kbd></button>
       <button className="menu-item" role="menuitem" onClick={act(() => go({ name: "library" }))}>Library<kbd>{ctrl}L</kbd></button>
       <button className="menu-item" role="menuitem" onClick={act(() => go({ name: "find" }))}>Find games</button>

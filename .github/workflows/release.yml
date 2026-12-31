@@ -5,6 +5,8 @@
 # those apps, with the quick network. Each finished package is then opened and its engine tried.
 # With the five Apple secrets (README, Releases) the Mac app is signed and notarized; without them it
 # is built unsigned. Nothing is signed for Windows yet.
+# With the key for updates (README, Releases) the apps can install this version by themselves. latest.json
+# beside the packages tells every app that there is one, as soon as the draft is published.
 name: Release
 
 on:
@@ -160,6 +162,31 @@ jobs:
             echo "APPLE_SIGNING_IDENTITY=Developer ID Application"
           } >>"$GITHUB_ENV"
 
+      # The public half is in tauri.conf.json. An app with it takes no other update, so a release must have both.
+      - name: The key for updates
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          public=$(node -p 'require("./src-tauri/tauri.conf.json").plugins.updater.pubkey')
+          if [ -n "$public" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            {
+              echo "SIGNED=--config src-tauri/tauri.signed.conf.json"
+              for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+                printf '%s<<UPDATE_EOF\n%s\nUPDATE_EOF\n' "$name" "${!name}"
+              done
+            } >>"$GITHUB_ENV"
+          elif [ -n "$public" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is missing, so no app could install this version. See README, Releases."
+            exit 1
+          elif [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is there, but its public half is not in src-tauri/tauri.conf.json (plugins.updater.pubkey). See README, Releases."
+            exit 1
+          else
+            echo "::warning::No key for updates, so this build can't be installed by the app itself. See README, Releases."
+          fi
+
       - run: npm ci
 
       - name: The engine for inside the app
@@ -174,7 +201,7 @@ jobs:
         run: |
           # An artifact forgets that a file is a program.
           if [ "${{ matrix.engine }}" = true ]; then chmod 755 src-tauri/engine/sidestone-katago-*; fi
-          npx tauri build --target ${{ matrix.target }} ${{ matrix.engine && '--config src-tauri/tauri.engine.conf.json' || '' }}
+          npx tauri build --target ${{ matrix.target }} ${{ matrix.engine && '--config src-tauri/tauri.engine.conf.json' || '' }} $SIGNED
 
       - name: Check the Mac signature and notarization
         if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
@@ -204,6 +231,16 @@ jobs:
           find "target/${{ matrix.target }}/release/bundle" -type f -name 'Sidestone*' \
             \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
             -exec cp {} out/ \;
+          # Only what the app puts in place by itself needs the signature beside it.
+          for file in out/*.AppImage out/*-setup.exe out/*.msi; do
+            [ ! -e "$file" ] || { sig=$(find "target/${{ matrix.target }}/release/bundle" -name "${file##*/}.sig"); [ -z "$sig" ] || cp "$sig" out/; }
+          done
+          # The updater takes the Mac app from an archive, which has the same name for both processors.
+          archive="target/${{ matrix.target }}/release/bundle/macos/Sidestone.app.tar.gz"
+          if [ -e "$archive" ]; then
+            dmg=(out/*.dmg); name=$(basename "${dmg[0]}" .dmg)
+            cp "$archive" "out/$name.app.tar.gz"; cp "$archive.sig" "out/$name.app.tar.gz.sig"
+          fi
           ls -l out
 
       - uses: actions/upload-artifact@v4
@@ -323,12 +360,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
       - uses: actions/download-artifact@v4
         with:
           # Not the engine-* files: they are inside the apps, where the licence texts are too.
           pattern: sidestone-*
           path: out
           merge-multiple: true
+      - name: Say which version is the newest
+        run: node scripts/latest-json.mjs out "docs/releases/$GITHUB_REF_NAME.md"
       - name: Make the draft release
         env:
           GH_TOKEN: ${{ github.token }}

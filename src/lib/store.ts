@@ -3,7 +3,9 @@
 import { useSyncExternalStore } from "react";
 import { api, errorText, on } from "./backend";
 import { isLive } from "./board";
-import type { AiProvider, Color, EngineStatus, GameView, Hint, HintStep, NewGame, Settings } from "./types";
+import { putOffFor, readPutOff, type PutOff } from "./update";
+import { sawVersion, VERSION } from "./whatsNew";
+import type { AiProvider, Color, EngineStatus, GameView, Hint, HintStep, NewGame, Settings, UpdateStatus } from "./types";
 
 export type Screen =
   | { name: "game" } | { name: "library" } | { name: "find" } | { name: "review" } | { name: "firstRun" }
@@ -37,13 +39,19 @@ export interface AppState {
   deltas: Record<string, string>;
   /** Whose moves the review is about, where the person plays neither side. Null for both. */
   reviewSide: Color | null;
-  dialog: "newGame" | "resign" | null;
+  /** "update" says what a newer version brings, "whatsNew" what this one brought. */
+  dialog: "newGame" | "resign" | "update" | "whatsNew" | null;
+  update: UpdateStatus | null;
+  /** What the person said about a version: not now, or never. */
+  putOff: PutOff | null;
   toast: string | null;
+  /** The message is about the version that was just installed. */
+  toastNews: boolean;
 }
 
 let state: AppState = {
   screen: { name: "game" }, game: null, settings: null, engine: null, providers: [], hint: null, hintBusy: false, better: {}, settled: [],
-  preview: null, territory: null, playing: false, checking: false, trying: null, coachOpen: true, deltas: {}, reviewSide: null, dialog: null, toast: null,
+  preview: null, territory: null, playing: false, checking: false, trying: null, coachOpen: true, deltas: {}, reviewSide: null, dialog: null, update: null, putOff: null, toast: null, toastNews: false,
 };
 const listeners = new Set<() => void>();
 
@@ -67,10 +75,10 @@ export function showCoach(open: boolean) {
 }
 
 let toastTimer = 0;
-export function toast(text: string | null) {
+export function toast(text: string | null, news = false) {
   clearTimeout(toastTimer);
-  set({ toast: text });
-  if (text) toastTimer = window.setTimeout(() => set({ toast: null }), 7000);
+  set({ toast: text, toastNews: news });
+  if (text) toastTimer = window.setTimeout(() => set({ toast: null }), news ? 20_000 : 7000);
 }
 /** Runs a command and tells the person when it fails. */
 async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
@@ -100,17 +108,20 @@ const change = (work: () => Promise<GameView>) => attempt(async () => receive(aw
 
 /** Loads everything the window needs and listens for changes. Returns the clean-up. */
 export function start(): () => void {
-  set({ coachOpen: localStorage.getItem("sidestone.coach") !== "closed" });
+  set({ coachOpen: localStorage.getItem("sidestone.coach") !== "closed", putOff: readPutOff() });
   const offs = [
     on("game://changed", receive),
     on("chat://delta", ({ id, text }) => set({ deltas: { ...state.deltas, [id]: text } })),
     on("engine://status", (engine) => set({ engine })),
-    on("save://failed", toast),
+    on("save://failed", (why) => toast(why)),
+    on("update://changed", (update) => set({ update })),
   ];
   void attempt(async () => {
-    const [settings, game, engine] = await Promise.all([api.settingsGet(), api.gameCurrent(), api.engineStatus()]);
-    set({ settings, engine });
+    const [settings, open, engine, update] = await Promise.all([api.settingsGet(), api.gameCurrent(), api.engineStatus(), api.updateStatus()]);
+    set({ settings, engine, update });
+    const game = open ?? (await api.gameResume());
     if (!state.game) receive(game);
+    if (sawVersion()) toast(`Sidestone is now ${VERSION}.${game && !open ? " Your game is where you left it." : ""}`, true);
     // With an engine inside the app only the strong network is missing, and the coach needs that one too.
     if (!game && (engine.state === "missing" || engine.checkedAvailable === false) && !localStorage.getItem("sidestone.welcomed")) set({ screen: { name: "firstRun" } });
   });
@@ -258,3 +269,8 @@ export async function ask(text: string): Promise<boolean> {
   return (await attempt(() => api.chatAsk(text))) !== undefined;
 }
 export const stopAnswer = () => attempt(() => api.chatStop());
+
+// --- a newer version ---
+export const refreshUpdate = async () => set({ update: await api.updateStatus() });
+/** Keeps quiet about this version for a while, or for good. The menu and Settings still say it. */
+export const putOff = (version: string, forGood: boolean) => set({ putOff: putOffFor(version, forGood), dialog: null });

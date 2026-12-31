@@ -37,7 +37,8 @@ It is made for people who play a little, or who are coming back to the game. The
 - **Not signed for Windows.** Windows warns you before it opens the installer. The Mac app is signed and notarized.
 - **Hardly tested on Windows and macOS.** The automated tests pass there, but so far it has only been used on Linux.
 - **No play over the internet.** Two people share one computer. The app does not connect you with players elsewhere.
-- **No updates by itself.** Look at the releases page for a newer version.
+- **No updates by itself for `.deb` and `.rpm`.** The app tells you about a newer version and has the right file for you,
+  but you install it. The Mac app, the Windows app and the AppImage can do it themselves, when you say so.
 - **No live mode.** Following a game while it is played is only an idea. The app refuses games that are still being
   played on OGS, because help from an engine during a game is cheating.
 - **The interface is in English only.** You can ask the model in another language, but then its answer is checked less:
@@ -71,7 +72,7 @@ ones and took out 21 of 30 false ones, so about a third got through. When someth
 
 ## What is downloaded
 
-The app downloads nothing until you ask for it. At the first start it offers what is still missing: one build of KataGo and
+Apart from a small file that says which version is the newest ([below](#updates)), the app downloads nothing until you ask for it. At the first start it offers what is still missing: one build of KataGo and
 three networks. Files come from the projects themselves, over HTTPS, and are checked against a known SHA-256 hash.
 
 | What | What it is for | From | Size |
@@ -123,6 +124,7 @@ files on your computer, and KataGo runs there too. These are the times when some
 | The app starts, or you open the model settings | Claude Code or Codex, if installed | whether you are signed in and which models you have. These programs may contact their makers |
 | You save an API key | that provider | the key, to check it and list the models |
 | You search OGS or fetch a game | online-go.com | the name you typed, or the number of the player or game |
+| Once a day while the app runs, from the second day on, **unless you turn it off** | GitHub | nothing but the name and version of the app. It asks which version is the newest |
 | You press a download button | GitHub, katagotraining.org or cwi.nl | which file you want |
 
 Every server also sees your internet address, as with any website. Requests to game sites carry only the app's name and
@@ -148,6 +150,22 @@ app then keeps your choice:
 WEBKIT_DISABLE_DMABUF_RENDERER=1 sidestone   # the plain way, also with a card: try it when the window stays empty
 WEBKIT_DISABLE_DMABUF_RENDERER=0 sidestone   # WebKit's usual way, also without a card
 ```
+
+## Updates
+
+Once a day Sidestone asks GitHub which version is the newest. Nothing opens by itself, and nothing is downloaded or
+installed before you say so. What you see depends on what you are doing:
+
+- **In a game:** a button "Update" at the top of the window.
+- **Between games:** a line above the board.
+- **After you chose "Later":** only a dot on the main menu, for three days.
+
+All three lead to the same page, which says what is new. From there the Mac app, the Windows app and the AppImage install
+the new version and open again with your game. For a `.deb` or `.rpm` your browser downloads the file and you install it. "Skip this version" keeps quiet
+until the next one. You can turn the daily question off at the first start, or later under "About and licences".
+
+An app only installs a package that is signed with the project's own key, for that version. Versions 0.1.0 and 0.2.0 do
+not look for updates yet: to get a newer one, download it once by hand.
 
 ## Run it from source
 
@@ -233,6 +251,23 @@ The Mac app is signed and notarized when the repository has these five secrets. 
 | `APPLE_API_ISSUER` | the Issuer ID in App Store Connect, Users and Access, Integrations |
 | `APPLE_API_KEY` | the Key ID of a team key with Developer access |
 | `APPLE_API_KEY_P8` | the text of that key's `.p8` file |
+
+### The key for updates
+
+The app installs a new version by itself only when it was signed with one key. The public half is in
+`src-tauri/tauri.conf.json`, the private half is a secret of the repository. Without the public half the app still tells people about a new version, but they
+install it themselves.
+
+| Secret | What it is |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | the private half, made with `npx tauri signer generate` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
+
+**Keep a copy of the private half and its password in a safe place.** Without them no app that is out there can install an
+update again, and everybody has to download the next version by hand. Who has both could sign a false update.
+
+At the end the workflow writes `latest.json` (`scripts/latest-json.mjs`), after it has checked every signature with the
+public half. The apps see it as soon as you publish the draft. A release must be marked as the latest one for that.
 
 ## How the project is laid out
 

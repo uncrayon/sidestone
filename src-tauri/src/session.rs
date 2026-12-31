@@ -6,6 +6,7 @@
 use crate::game::{Able, AnswerStatus, Game, GameView, Job, Notebook, Player, ThreadEntry, compact, name};
 use crate::host::{Evidence, Host};
 use crate::settings::{Settings, Store};
+use crate::update::{Resume, Updates};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sidestone_ai::{Ai, AnswerEvent, Cancel, Question, RecentMove, Turn};
@@ -63,6 +64,7 @@ pub struct App {
     pub engine: Engine,
     pub ai: Ai,
     pub settings: Store,
+    pub updates: Updates,
     library: OnceCell<Arc<Library>>,
     library_dir: PathBuf,
     ogs: OnceCell<Ogs>,
@@ -97,6 +99,7 @@ impl App {
             engine: Engine::new(data_dir, included, settings.get().engine),
             ai,
             settings,
+            updates: Updates::open(config_dir, data_dir),
             library: OnceCell::new(),
             library_dir: data_dir.join("library"),
             ogs: OnceCell::new(),
@@ -121,7 +124,36 @@ impl App {
             // An index that has to be rebuilt takes a while: better now than at the first click.
             let _ = app.library().await;
         });
-        tokio::join!(self.clone().follow_engine(), self.save_now_and_then());
+        tokio::join!(self.clone().follow_engine(), self.clone().look_for_updates(), self.save_now_and_then());
+    }
+
+    /// Asks once a day for a newer version. A failure is not worth a word: it tries again in an hour.
+    async fn look_for_updates(self: Arc<Self>) {
+        // The start has enough to do.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        loop {
+            if self.settings.get().look_for_updates && self.updates.due() && self.updates.look().await.is_ok() { self.tell_update() }
+            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        }
+    }
+
+    pub fn tell_update(&self) {
+        self.tell("update://changed", json!(self.updates.status()));
+    }
+
+    /// Writes the open game down before the app restarts, and where it was.
+    pub async fn before_update(&self) -> Result<(), String> {
+        self.save(false).await.map_err(|e| format!("The open game could not be saved, so nothing was installed. {e}"))?;
+        let game = self.game.lock().unwrap().as_ref().and_then(|g| Some(Resume { id: g.library_id.clone()?, node: g.saved_place() }));
+        self.updates.remember(game);
+        Ok(())
+    }
+
+    /// The game that was open when the app restarted for an update.
+    pub async fn resume(self: &Arc<Self>) -> Option<GameView> {
+        let Resume { id, node } = self.updates.take_resume()?;
+        let view = self.open_game(id).await.ok()?;
+        Some(node.and_then(|n| self.goto(n).ok()).unwrap_or(view))
     }
 
     pub fn tell(&self, event: &str, payload: Value) {

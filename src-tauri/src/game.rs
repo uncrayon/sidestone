@@ -358,6 +358,13 @@ impl Game {
         Ok(game)
     }
 
+    /// The move on the board as the file in the library numbers it. None when that is where the game opens anyway,
+    /// or when the move is not in the file.
+    pub fn saved_place(&self) -> Option<NodeId> {
+        if self.player.is_some() && self.current == self.main_end { return None }
+        self.on_disk.get(self.current).copied().flatten()
+    }
+
     // --- Where things are ----------------------------------------------------------------------
 
     pub fn kind(&self) -> GameKind {
@@ -2307,6 +2314,27 @@ mod tests {
         assert_eq!(g.save_plan(true).unwrap().notebook.doubts, 0);
         g.step(-1);
         assert!(item(&mut g).checking && g.next_in_front(ABLE).unwrap().visits == Some(160));
+    }
+
+    #[test]
+    fn the_place_in_a_game_is_named_as_in_its_file() {
+        // The move C7 is taken back, so the numbers in memory and in the file part ways.
+        let mut g = two_people(9);
+        for p in ["E5", "C7"] { g.play(p).unwrap(); }
+        g.undo(None).unwrap();
+        for p in ["C3", "G7", "D4"] { g.play(p).unwrap(); }
+        assert_eq!(g.saved_place(), None, "a game that goes on opens at its end anyway");
+        g.step(-2);
+        let plan = g.save_plan(false).unwrap();
+        let (tree, notebook) = (Tree::parse(plan.tree.as_ref().unwrap().to_sgf().as_bytes()).unwrap(), serde_json::from_value(serde_json::to_value(&plan.notebook).unwrap()).unwrap());
+        g.was_saved(plan.done("g1".into()));
+        let place = g.saved_place().unwrap();
+        assert_ne!(place, g.current);
+        let mut back = Game::restore(2, "g1".into(), tree, notebook, HashMap::new(), &Settings::default()).unwrap();
+        back.go(place).unwrap();
+        let settings = Settings::default();
+        let (was, is) = (g.view(&settings, 1), back.view(&settings, 1));
+        assert_eq!((is.move_number, is.last_move, is.board), (2, was.last_move, was.board));
     }
 
     #[test]

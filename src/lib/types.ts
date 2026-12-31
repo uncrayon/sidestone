@@ -71,10 +71,14 @@ export interface Settings {
   offerTakeBack: boolean; layers: Layers; layersWhilePlaying: "hint" | "always";
   phaseNotices: boolean; pauseWhileTyping: boolean; replaySeconds: number; stopAtKeyMoves: boolean;
   level: string /* your rank, "12k": sets how much the coach explains */;
+  /** Ask github.com once a day whether there is a newer version. */
+  lookForUpdates: boolean;
   engine: { path: string | null; config: string | null; quickNetwork: string | null; strongNetwork: string | null; humanNetwork: string | null; checkedVisits: number; judging: Judging; threads: number };
   ai: { provider: string; model: string | null; explainNotes: boolean; /** Address of a local or other OpenAI-compatible server. Null looks for one on this computer. */ localUrl?: string | null };
 }
 export interface EngineAsset { id: string; kind: "engine" | "network"; role: "engine" | "quick" | "strong" | "human"; name: string; text: string; bytes: number; installed: boolean; available: boolean; reason: string | null; /** Part of the set that suits this computer. */ recommended?: boolean; /** It came inside the app: nothing to download, nothing to remove. */ included?: boolean; /** Who made it and under which licence. */ terms?: string }
 export interface EngineStatus { state: "missing" | "starting" | "tuning" | "ready" | "failed"; version: string | null; backend: string | null; message: string | null; assets: EngineAsset[]; /** A strong and a human-like network can be used, installed here or named in the settings. */ checkedAvailable?: boolean; humanAvailable?: boolean; /** The way that is in use for the open game, and the seconds a check takes. Null before some were timed. */ judging?: { light: boolean; seconds: number | null } }
 export interface AiProvider { id: string; name: string; kind: "plan" | "key"; state: "ready" | "missing" | "tooOld" | "signedOut" | "noKey"; detail: string | null; models: { id: string; name: string }[]; /** Where to create a key. */ keyUrl?: string | null; /** The end of the saved key, to tell which one it is. */ keyHint?: string | null }
+export interface UpdateFound { version: string; /** Text from the network: show it as plain text only. */ notes: string; page: string; /** The package for this computer, when the app came from one. */ file: { name: string; url: string; bytes: number } | null; /** Sidestone can put it in place by itself. */ byItself: boolean; /** On the disk, and only waits for a restart. */ ready: boolean }
+export interface UpdateStatus { /** Seconds since 1970. */ lookedAt: number | null; found: UpdateFound | null }
 export interface DownloadProgress { id: string; done: number; total: number | null; state: "running" | "done" | "failed" | "cancelled"; error: string | null }

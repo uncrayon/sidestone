@@ -5,6 +5,7 @@ import { HeaderBar } from "./components/HeaderBar";
 import { Icon, type IconName } from "./components/Icon";
 import { LayersPopover } from "./components/LayersPopover";
 import { importGames, MainMenu } from "./components/MainMenu";
+import { OwnNews, UpdateButton, UpdateDialog, useNotice } from "./components/Update";
 import { NewGame } from "./components/NewGame";
 import { phaseName } from "./components/PositionPanel";
 import { inTauri } from "./lib/backend";
@@ -102,6 +103,9 @@ export default function App() {
   const settings = useStore((s) => s.settings);
   const dialog = useStore((s) => s.dialog);
   const message = useStore((s) => s.toast);
+  const news = useStore((s) => s.toastNews);
+  const found = useStore((s) => s.update?.found);
+  const newer = useNotice() !== null;
   const [open, setOpen] = useState<"menu" | "layers" | null>(null);
   const [settingsFrom, setSettingsFrom] = useState<Screen>({ name: "game" });
   const { panes, toggle } = usePanes();
@@ -149,8 +153,8 @@ export default function App() {
   ) : (
     back[screen.name] && <button className="go-btn go-btn-flat" onClick={back[screen.name]![1]}><Icon name="prev" />{back[screen.name]![0]}</button>
   );
-  const anchor = (id: "menu" | "layers", icon: IconName, label: string, disabled = false) => (
-    <button className="go-btn go-btn-flat go-btn-icon" data-anchor={id} aria-label={label} title={label} aria-haspopup={id === "menu" ? "menu" : "dialog"} aria-expanded={open === id} disabled={disabled} onClick={() => setOpen(open === id ? null : id)}><Icon name={icon} /></button>
+  const anchor = (id: "menu" | "layers", icon: IconName, label: string, disabled = false, dot = false) => (
+    <button className={`go-btn go-btn-flat go-btn-icon${dot ? " unread newer" : ""}`} data-anchor={id} aria-label={label} title={label} aria-haspopup={id === "menu" ? "menu" : "dialog"} aria-expanded={open === id} disabled={disabled} onClick={() => setOpen(open === id ? null : id)}><Icon name={icon} /></button>
   );
   const views: Record<Screen["name"], ReactNode> = {
     game: <GameView panes={panes} />,
@@ -165,12 +169,14 @@ export default function App() {
     <div className="app" data-platform={platform} data-screen={screen.name}>
       <HeaderBar
         title={title} subtitle={subtitle} start={start_}
-        end={<>{onGame && anchor("layers", "layers", "Layers on the board", !game)}{onGame && paneButton("coach", "chat", unread ? "Coach, new note" : "Coach", unread)}{screen.name !== "firstRun" && anchor("menu", "menu", "Main menu")}</>}
+        end={<><UpdateButton />{onGame && anchor("layers", "layers", "Layers on the board", !game)}{onGame && paneButton("coach", "chat", unread ? "Coach, new note" : "Coach", unread)}{screen.name !== "firstRun" && anchor("menu", "menu", newer ? "Main menu, new version" : "Main menu", false, newer)}</>}
       />
       {open === "menu" && <MainMenu onClose={() => setOpen(null)} />}
       {open === "layers" && <LayersPopover onClose={() => setOpen(null)} />}
       <Suspense fallback={<div className="go-panes" />}>{views[screen.name]}</Suspense>
       {dialog === "newGame" && settings && <NewGame settings={settings} onClose={() => set({ dialog: null })} />}
+      {dialog === "update" && found && <UpdateDialog found={found} />}
+      {dialog === "whatsNew" && <OwnNews />}
       {dialog === "resign" && game && (
         <Dialog title="Resign this game?" width={400} onClose={() => set({ dialog: null })}>
           <h1 className="go-title-2">Resign this game?</h1>
@@ -182,7 +188,7 @@ export default function App() {
         </Dialog>
       )}
       <div className="toast-place" role="status">
-        {message && <div className="toast"><span>{message}</span><button aria-label="Close" onClick={() => toast(null)}><Icon name="x" /></button></div>}
+        {message && <div className="toast"><span>{message}</span>{news && <button className="toast-more" onClick={() => { toast(null); set({ dialog: "whatsNew" }); }}>What’s new</button>}<button aria-label="Close" onClick={() => toast(null)}><Icon name="x" /></button></div>}
       </div>
     </div>
   );

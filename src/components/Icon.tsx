@@ -1,6 +1,6 @@
 import {
   ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Cpu, Download, Eye, File, Flag, Folder,
-  Globe, Grid3x3, Key, Layers, Library, Lightbulb, LoaderCircle, Menu, MessageSquare, Minus, Palette, PanelLeft, Pause, Play, Plus,
+  Gift, Globe, Grid3x3, Key, Layers, Library, Lightbulb, LoaderCircle, Menu, MessageSquare, Minus, Palette, PanelLeft, Pause, Play, Plus,
   RefreshCw, RotateCcw, ScrollText, Search, Settings, SkipBack, SkipForward, SlidersHorizontal, Square, Star, Terminal, Trash2,
   TriangleAlert, Undo2, User, X, type LucideIcon,
 } from "lucide-react";
@@ -11,7 +11,7 @@ const ICONS = {
   warn: TriangleAlert, alert: CircleAlert, check: Check, star: Star, minus: Minus, play: Play, pause: Pause, first: SkipBack,
   prev: ChevronLeft, next: ChevronRight, last: SkipForward, search: Search, dl: Download, globe: Globe, user: User, folder: Folder,
   file: File, sliders: SlidersHorizontal, terminal: Terminal, key: Key, eye: Eye, clock: Clock, palette: Palette, stop: Square,
-  spinner: LoaderCircle, retry: RefreshCw, back: RotateCcw, trash: Trash2, settings: Settings,
+  spinner: LoaderCircle, retry: RefreshCw, back: RotateCcw, trash: Trash2, settings: Settings, gift: Gift,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof ICONS;
 

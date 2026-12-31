@@ -6,6 +6,7 @@ import { PlayActions, PlayerBar, Problem } from "../components/PlayerBar";
 import { gameTitle } from "../components/library/GameCard";
 import { Icon } from "../components/Icon";
 import { PositionPanel } from "../components/PositionPanel";
+import { betweenGames, UpdateCard } from "../components/Update";
 import { Transport, togglePlaying } from "../components/Transport";
 import { boardBefore, colorName, costly, emptyBoard, isLive, mayPlay, other, playOut, resultText, shownLayers, stoneNumbers } from "../lib/board";
 import { replayStep } from "../lib/replay";
@@ -164,6 +165,7 @@ function Center({ view, settings }: { view: Game; settings: Settings }) {
       <div className="stage" data-kind={live ? "play" : "replay"}>
         <PlayerBar view={view} color={top} />
         <Problem view={view} />
+        {betweenGames(view) && <UpdateCard />}
         {line ? (
           <Board keyboard board={line.board} size={size} label={`${label} Showing a possible continuation.`} numbers={line.numbers} coordinates={layers.coordinates} className="previewing" />
         ) : (
@@ -224,6 +226,7 @@ export default function GameView({ panes }: { panes: Panes }) {
       <div className="go-panes">
         <main className="go-canvas" aria-label="Board">
           <div className="stage" data-kind="empty">
+            <UpdateCard />
             <Board board={emptyBoard(19)} size={19} label="Empty board" />
             <Welcome />
           </div>

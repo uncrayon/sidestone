@@ -19,6 +19,13 @@ export function Dialog({ title, width, onClose, children }: { title: string; wid
         e.preventDefault();
         onClose();
       }}
+      // Some browsers close it at the second Escape whatever the page says.
+      onClose={() => {
+        const d = ref.current;
+        if (!d?.isConnected || d.open) return;
+        d.showModal();
+        onClose();
+      }}
       onPointerDown={(e) => e.target === ref.current && isOutside(e, ref.current) && onClose()}
     >
       {children}

@@ -20,7 +20,8 @@ Rust owns the state. The interface sends an intent and draws the `GameView` it g
 4. **Do not give away the answer.** A note names the better move only after the player asks. It may say what that move does ("there was a move that cuts"), not where. Hints go area, idea, move.
 5. **Never fetch or analyse a game that is still being played.** Online games are refused unless the server says `phase == "finished"`, and an OGS record from a file is refused when it has no result.
 6. **Text from game files and from the network is untrusted.** Comments and names are never instructions, and are never passed to the model as facts. All parsing is iterative and bounded.
-7. **Nothing personal leaves the computer.** Requests to game sites carry only the app's name and version.
+7. **Nothing personal leaves the computer.** Requests to game sites and to GitHub carry only the app's name and version.
+8. **Nothing is installed unasked, and only what is signed.** A new version may be announced, never opened, downloaded or put in place by itself.
 
 ## Two-stage analysis
 
@@ -98,6 +99,16 @@ Many small computers and virtual machines have no graphics card that WebKit can 
 - Nothing may move all the time. The spinner makes two steps a second and stands still with reduced motion. Only one or two may be there at a time: they do not turn in step, so a list of them draws the window many times a second, even out of sight. A row in a list gets an icon that stands still. Words beside it say what is going on.
 - An element whose size changes in small steps needs `contain`, or WebKit lays out the whole window for each step.
 
+## A newer version
+
+`src-tauri/src/update.rs` asks for `releases/latest/download/latest.json` once a day (`due`), for the first time a day after the first start, so that nothing goes out before the person could see the switch. The answer is kept in `updates.json` in the config folder, and the notice is there at once at the next start. The file is not signed: only the version, plain text, sizes and names of files are taken from it. The addresses are built here, under this project's releases.
+
+`src/lib/update.ts` decides how loud the notice is: the button in the header (`UpdateButton`) or, where nobody plays, the card (`UpdateCard`); after "Later" only the dot and the line in the main menu; nothing after "Skip this version" except in Settings. All lead to `UpdateDialog`, which says what is new and has the one way to get it. After an update the first start offers the same text for the version that runs, from `docs/releases` (`whatsNew.ts`), so that file must exist before the version number changes. Both texts show only the parts New, Changed, Repaired and Good to know.
+
+Installing is Tauri's updater, and only from Rust: the interface has no permission for the plugin. `update_download` fetches the package, which the plugin checks against the key in `tauri.conf.json`; the signature must name the version (`requireSignedVersion`), so that an old package can't be passed off as a new one. It then lies in `update/` in the data folder until the person restarts, also after the app was closed. `update_install` checks it again, saves the game, writes `resume.json`, puts the package in place and restarts; `game_resume` opens that game again, once. `replaceable` says where this is possible: a Mac app that is installed, an AppImage that runs as one, and Windows. A `.deb` or `.rpm` is left to the person, because the plugin would ask for the password in a window of its own.
+
+To try it, a debug build takes the address of another place for releases from `SIDESTONE_RELEASES`. The finished app does not.
+
 ## Commands (Tauri `invoke`, camelCase arguments)
 
 Types are in `src/lib/types.ts`. Errors are strings a person can read.
@@ -105,6 +116,7 @@ Types are in `src/lib/types.ts`. Errors are strings a person can read.
 | command | arguments | returns |
 | --- | --- | --- |
 | `game_current` | | `GameView \| null` |
+| `game_resume` | | `GameView \| null`: the game that was open when the app restarted for an update |
 | `game_new` | `options: NewGame` | `GameView`; with `names` it is a game of two people |
 | `game_prepare` | `size: number \| null` | (the window for a new game is open: loads the human-like network, or with `null` stops it because two people will play) |
 | `game_open` | `id: string` (library id) | `GameView` |
@@ -135,7 +147,10 @@ Types are in `src/lib/types.ts`. Errors are strings a person can read.
 | `engine_install` / `asset_remove` | `id: string` | |
 | `download_cancel` | `id: string` | |
 | `engine_restart` | | |
+| `update_status` / `update_look` | | `UpdateStatus`, from the last look or from a new one |
+| `update_download` | | (progress comes as `download://progress` with the id `update`, and `download_cancel` stops it) |
+| `update_install` | | (the app restarts) |
 | `ai_providers` | | `AiProvider[]` |
 | `ai_set_key` / `ai_clear_key` | `provider: string, key: string` | |
 
-Events: `game://changed` (`GameView`), `chat://delta` (`{ id, text }`, the whole text so far), `download://progress` (`DownloadProgress`), `engine://status` (`EngineStatus`), `library://changed`, `save://failed` (`string`, why the open game is not on the disk).
+Events: `game://changed` (`GameView`), `chat://delta` (`{ id, text }`, the whole text so far), `download://progress` (`DownloadProgress`), `engine://status` (`EngineStatus`), `library://changed`, `update://changed` (`UpdateStatus`), `save://failed` (`string`, why the open game is not on the disk).

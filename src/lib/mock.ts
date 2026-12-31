@@ -6,7 +6,7 @@ import type { Backend } from "./backend";
 import { emptyBoard, groupAt, handicapPoints, lead, other, place, toPoint, toXY, type Stones } from "./board";
 import type {
   AiProvider, Analysis, Area, Color, DownloadProgress, EngineStatus, GameInfo, GameView, GroupFact, Hint, HintStep, LibraryGame,
-  LibraryPage, LibraryQuery, MoveItem, NewGame, Note, OgsGame, Pack, Phase, PositionFacts, Review, Settings, ThreadEntry, Verdict,
+  LibraryPage, LibraryQuery, MoveItem, NewGame, Note, OgsGame, Pack, Phase, PositionFacts, Review, Settings, ThreadEntry, Verdict, UpdateStatus,
 } from "./types";
 
 type Turn = (typeof data.play.turns)[number];
@@ -26,9 +26,19 @@ const info = (over: Partial<GameInfo>): GameInfo => ({ black: "You", white: "Sid
 let settings: Settings = {
   theme: "system", coach: "mistakes", mistakePoints: 6, blunderPoints: 12, offerTakeBack: true,
   layers: { territory: true, opportunities: true, danger: true, bestMoves: false, mistakes: true, moveNumbers: false, coordinates: true },
-  layersWhilePlaying: "hint", phaseNotices: true, pauseWhileTyping: true, replaySeconds: 3, stopAtKeyMoves: true, level: "12k",
+  layersWhilePlaying: "hint", phaseNotices: true, pauseWhileTyping: true, replaySeconds: 3, stopAtKeyMoves: true, level: "12k", lookForUpdates: true,
   engine: { path: null, config: null, quickNetwork: null, strongNetwork: null, humanNetwork: null, checkedVisits: 40, judging: "automatic", threads: 4 },
   ai: { provider: "claude", model: null, explainNotes: true },
+};
+// A newer version with ?update: "hand" is one to install by hand, "ready" one that is downloaded.
+const newer = params.get("update");
+const update: UpdateStatus = {
+  lookedAt: Math.floor(Date.now() / 1000) - 3600,
+  found: newer === null ? null : {
+    version: "9.9.0", page: "https://github.com/uncrayon/sidestone/releases", byItself: newer !== "hand", ready: newer === "ready",
+    file: newer === "hand" ? { name: "Sidestone_9.9.0_amd64.deb", url: "https://github.com/uncrayon/sidestone/releases", bytes: 8_037_286 } : { name: "Sidestone_9.9.0_aarch64.dmg", url: "https://github.com/uncrayon/sidestone/releases", bytes: 15_245_459 },
+    notes: "## Download\n\n- not shown\n\n## New\n\n- **Follow one group.** Choose a group and see how it did through the whole game.\n- **Three moves to look at again.** The review ends with the moves that teach you the most.\n\n## Repaired\n\n- The replay could stop at a capture of a single stone.",
+  },
 };
 // As in crates/engine/src/assets.rs, for Linux without a graphics card.
 const KATAGO = "KataGo by David J Wu and contributors, MIT licence";
@@ -529,6 +539,15 @@ const commands: Record<string, (a: never) => unknown> = {
     emit("library://changed", null);
     return id;
   },
+  game_resume: () => null,
+  update_status: () => update,
+  update_look: async () => (await wait(600), Object.assign(update, { lookedAt: Math.floor(Date.now() / 1000) })),
+  update_download: async () => {
+    let there = false;
+    await download("update", update.found!.file!.bytes, () => { there = true; update.found!.ready = true; emit("update://changed", update); });
+    if (!there) throw "Cancelled";
+  },
+  update_install: async () => { await wait(1200); throw "The example data can't install anything."; },
   settings_get: () => settings,
   settings_set: ({ settings: s }: { settings: Settings }) => {
     engine.judging = { light: s.engine.judging !== "thorough" && s.engine.checkedVisits >= 10, seconds: 4.1 };

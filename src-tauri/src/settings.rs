@@ -25,6 +25,8 @@ pub struct Settings {
     pub replay_seconds: f64,
     pub stop_at_key_moves: bool,
     pub level: String,
+    /// Ask github.com once a day whether there is a newer version.
+    pub look_for_updates: bool,
     pub engine: EngineSettings,
     pub ai: AiSettings,
 }
@@ -88,6 +90,7 @@ impl Default for Settings {
             replay_seconds: 3.0,
             stop_at_key_moves: true,
             level: "12k".into(),
+            look_for_updates: true,
             engine: EngineSettings { threads, ..Default::default() },
             ai: AiSettings::default(),
         }

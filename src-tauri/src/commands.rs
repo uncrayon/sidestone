@@ -3,6 +3,7 @@
 use crate::game::GameView;
 use crate::session::{App, NewGame, blocking};
 use crate::settings::Settings;
+use crate::update::{DOWNLOAD, UpdateStatus, http};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sidestone_ai::AiProvider;
@@ -19,13 +20,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 type Running<'a> = State<'a, Arc<App>>;
 type Answer<T> = Result<T, String>;
 
 #[tauri::command]
 pub async fn game_current(app: Running<'_>) -> Answer<Option<GameView>> { Ok(app.current()) }
+
+#[tauri::command]
+pub async fn game_resume(app: Running<'_>) -> Answer<Option<GameView>> { Ok(app.resume().await) }
 
 #[tauri::command]
 pub async fn game_new(app: Running<'_>, options: NewGame) -> Answer<GameView> { app.new_game(options).await }
@@ -251,3 +256,96 @@ pub async fn ai_set_key(app: Running<'_>, provider: String, key: String) -> Answ
 
 #[tauri::command]
 pub async fn ai_clear_key(app: Running<'_>, provider: String) -> Answer<()> { app.ai.clear_key(&provider).await }
+
+// --- A newer version ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn update_status(app: Running<'_>) -> Answer<UpdateStatus> { Ok(app.updates.status()) }
+
+/// Asks now, because the person pressed the button.
+#[tauri::command]
+pub async fn update_look(app: Running<'_>) -> Answer<UpdateStatus> { app.updates.look().await }
+
+/// What Tauri's updater makes of the news that was kept. Restored news must be signed for its version.
+fn found_update(app: &App, handle: &AppHandle) -> Answer<Update> {
+    let failed = "This version can't be installed from here. Get it from the download page.";
+    if !app.updates.status().found.is_some_and(|f| f.by_itself) { return Err(failed.into()) }
+    // Tauri would hide the window before the Windows installer starts. When that fails, the person must see why.
+    let updater = handle.updater_builder().configure_client(http).on_before_exit(|| {}).build().map_err(|_| failed)?;
+    app.updates.latest().and_then(|latest| updater.restore_update(latest).ok().flatten()).ok_or_else(|| failed.into())
+}
+
+/// Fetches the package and checks who signed it. Nothing is installed yet.
+#[tauri::command]
+pub async fn update_download(app: Running<'_>, handle: AppHandle) -> Answer<()> {
+    let update = found_update(&app, &handle)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = app.downloads.lock().unwrap();
+        if running.contains_key(DOWNLOAD) { return Err("This is already being downloaded.".into()) }
+        running.insert(DOWNLOAD.into(), stop.clone());
+    }
+    let say = |done, total, state, error| app.tell("download://progress", json!(DownloadProgress { id: DOWNLOAD.into(), done, total, state, error }));
+    let (mut done, mut told) = (0u64, None::<Instant>);
+    let fetched = tokio::select! {
+        fetched = update.download(|chunk, total| {
+            done += chunk as u64;
+            if told.is_none_or(|t| t.elapsed() > Duration::from_millis(100)) {
+                told = Some(Instant::now());
+                say(done, total, DownloadState::Running, None);
+            }
+        }, || {}) => fetched.map_err(|e| Some(why(&e))),
+        () = stopped(&stop) => Err(None),
+    };
+    let result = match fetched {
+        Ok(bytes) => app.updates.keep(&update.version, bytes).await.map_err(Some),
+        Err(e) => Err(e),
+    };
+    app.downloads.lock().unwrap().remove(DOWNLOAD);
+    match result {
+        Ok(()) => {
+            app.tell_update();
+            say(done, None, DownloadState::Done, None);
+            Ok(())
+        }
+        Err(None) => {
+            say(done, None, DownloadState::Cancelled, None);
+            Err(CANCELLED.into())
+        }
+        Err(Some(e)) => {
+            say(done, None, DownloadState::Failed, Some(e.clone()));
+            Err(e)
+        }
+    }
+}
+
+async fn stopped(stop: &AtomicBool) {
+    while !stop.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(100)).await }
+}
+
+/// Puts the package in place and starts the new version. On Windows the installer does the second part,
+/// and this never returns.
+#[tauri::command]
+pub async fn update_install(app: Running<'_>, handle: AppHandle) -> Answer<()> {
+    let update = found_update(&app, &handle)?;
+    let bytes = app.updates.kept_package(&update.version).await?;
+    app.before_update().await?;
+    let installed = blocking(move || update.install(bytes).map_err(|e| why(&e))).await;
+    app.updates.forget_package();
+    if let Err(e) = installed {
+        app.updates.remember(None);
+        app.tell_update();
+        return Err(e);
+    }
+    handle.request_restart();
+    Ok(())
+}
+
+fn why(e: &tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error::*;
+    match e {
+        Minisign(_) | Base64(_) | SignatureUtf8(_) | MissingSignedVersion | SignedVersionMismatch { .. } => "The download is not signed by Sidestone's maker, so it was thrown away. Nothing was installed.".into(),
+        Reqwest(_) | Network(_) => "The download stopped. Check the internet connection and try again.".into(),
+        other => format!("The new version could not be put in place, so you still have the old one. ({other})"),
+    }
+}

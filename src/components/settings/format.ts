@@ -15,3 +15,12 @@ export function dateText(date: string, now = new Date()): string {
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : plainDate(date).replace(new RegExp(` ${now.getFullYear()}$`), "");
 }
 export const sizeText = (n: number) => `${n}×${n}`;
+
+/** When a server last said which version is the newest. */
+export function lookedText(seconds: number | null, now = new Date()): string {
+  if (seconds === null) return "Not looked yet";
+  const at = new Date(seconds * 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = dateText(`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`, now);
+  return `Last looked: ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day}, ${two(at.getHours())}:${two(at.getMinutes())}`;
+}

@@ -34,18 +34,25 @@ function subscribe(l: () => void) {
 }
 export const useDownloads = () => useSyncExternalStore(subscribe, () => state, () => state);
 
-async function begin(id: string, bytes: number, run: (id: string) => Promise<void>) {
-  if (state[id]?.state === "running") return;
+/** Whether it is there now. */
+async function begin(id: string, bytes: number, run: (id: string) => Promise<void>): Promise<boolean> {
+  if (state[id]?.state === "running") return false;
   stopped.delete(id);
   put(id, { id, done: 0, total: bytes || null, state: "running", error: null });
   try {
     await run(id);
+    return true;
   } catch (e) {
     put(id, stopped.has(id) ? null : { id, done: 0, total: null, state: "failed", error: errorText(e) });
+    return false;
   }
 }
 export const downloadPack = (id: string, bytes: number) => begin(id, bytes, api.packDownload);
 export const installAsset = (id: string, bytes: number) => begin(id, bytes, api.engineInstall);
+/** Why a download failed. A person who stopped it knows. */
+export const failure = (id: string) => (state[id]?.state === "failed" ? state[id].error : null);
+/** Only one at a time, and the Rust side knows which. */
+export const downloadUpdate = (bytes: number) => begin("update", bytes, api.updateDownload);
 
 export async function stopDownload(id: string) {
   stopped.add(id);
