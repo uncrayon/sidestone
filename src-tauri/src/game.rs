@@ -358,11 +358,11 @@ impl Game {
         Ok(game)
     }
 
-    /// The move on the board as the file in the library numbers it. None when that is where the game opens anyway,
-    /// or when the move is not in the file.
+    /// The move on the board as the file in the library numbers it. None when that is where the game opens anyway.
+    /// For a move that is not in the file it is the last one before it that is.
     pub fn saved_place(&self) -> Option<NodeId> {
         if self.player.is_some() && self.current == self.main_end { return None }
-        self.on_disk.get(self.current).copied().flatten()
+        self.tree.path(self.current).into_iter().rev().find_map(|n| self.on_disk.get(n).copied().flatten())
     }
 
     // --- Where things are ----------------------------------------------------------------------

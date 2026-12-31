@@ -6,7 +6,7 @@
 use crate::game::{Able, AnswerStatus, Game, GameView, Job, Notebook, Player, ThreadEntry, compact, name};
 use crate::host::{Evidence, Host};
 use crate::settings::{Settings, Store};
-use crate::update::{Resume, Updates};
+use crate::update::{DOWNLOAD, Resume, Updates};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sidestone_ai::{Ai, AnswerEvent, Cancel, Question, RecentMove, Turn};
@@ -132,10 +132,13 @@ impl App {
         // The start has enough to do.
         tokio::time::sleep(Duration::from_secs(10)).await;
         loop {
-            if self.settings.get().look_for_updates && self.updates.due() && self.updates.look().await.is_ok() { self.tell_update() }
+            if self.settings.get().look_for_updates && self.updates.due() && !self.updating() && self.updates.look().await.is_ok() { self.tell_update() }
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
         }
     }
+
+    /// News of yet another version would leave this download without a use.
+    fn updating(&self) -> bool { self.downloads.lock().unwrap().contains_key(DOWNLOAD) }
 
     pub fn tell_update(&self) {
         self.tell("update://changed", json!(self.updates.status()));
@@ -146,6 +149,13 @@ impl App {
         self.save(false).await.map_err(|e| format!("The open game could not be saved, so nothing was installed. {e}"))?;
         let game = self.game.lock().unwrap().as_ref().and_then(|g| Some(Resume { id: g.library_id.clone()?, node: g.saved_place() }));
         self.updates.remember(game);
+        // On Windows the installer ends this program at once. The app of a model would go on alone, and
+        // its way back to the board is this program too, so the file would be in use.
+        self.stop_answer();
+        for _ in 0..30 {
+            if self.game.lock().unwrap().as_ref().is_none_or(|g| g.chat.is_none()) { break }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         Ok(())
     }
 

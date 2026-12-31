@@ -330,9 +330,10 @@ pub async fn update_install(app: Running<'_>, handle: AppHandle) -> Answer<()> {
     let update = found_update(&app, &handle)?;
     let bytes = app.updates.kept_package(&update.version).await?;
     app.before_update().await?;
-    let installed = blocking(move || update.install(bytes).map_err(|e| why(&e))).await;
-    app.updates.forget_package();
-    if let Err(e) = installed {
+    // A password that was not given says nothing against the package, so it stays for the next try.
+    let installed = blocking(move || Ok(update.install(bytes).map_err(|e| (why(&e), matches!(e, tauri_plugin_updater::Error::Io(_)))))).await?;
+    if !matches!(installed, Err((_, true))) { app.updates.forget_package() }
+    if let Err((e, _)) = installed {
         app.updates.remember(None);
         app.tell_update();
         return Err(e);

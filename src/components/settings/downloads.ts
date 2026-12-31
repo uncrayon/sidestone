@@ -41,7 +41,8 @@ async function begin(id: string, bytes: number, run: (id: string) => Promise<voi
   put(id, { id, done: 0, total: bytes || null, state: "running", error: null });
   try {
     await run(id);
-    return true;
+    // Stop may come when the last byte is there already. Then nothing may follow from it.
+    return !stopped.has(id);
   } catch (e) {
     put(id, stopped.has(id) ? null : { id, done: 0, total: null, state: "failed", error: errorText(e) });
     return false;

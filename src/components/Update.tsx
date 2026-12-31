@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, inTauri } from "../lib/backend";
 import { isLive } from "../lib/board";
 import { go, putOff, refreshUpdate, set, toast, useStore } from "../lib/store";
+import { platform } from "../lib/platform";
 import type { GameView, UpdateFound } from "../lib/types";
 import { notice } from "../lib/update";
 import { ownNews, readNews, VERSION, type NewsPart } from "../lib/whatsNew";
@@ -116,6 +117,14 @@ export function UpdateDialog({ found }: { found: UpdateFound }) {
   const parts = readNews(found.notes);
   // The button that had the focus may be gone.
   const end = useRef<HTMLDivElement>(null);
+  // Stop comes where the button to start was. The second click of a double click is not meant for it.
+  const swapped = useRef(0);
+  const was = useRef(running);
+  useEffect(() => {
+    if (was.current !== running) swapped.current = Date.now();
+    was.current = running;
+  }, [running]);
+  const meant = (act: () => void) => () => { if (Date.now() - swapped.current > 500) act(); };
   useEffect(() => {
     if (document.activeElement === document.body) (end.current?.querySelector<HTMLElement>("[data-first]") ?? end.current)?.focus();
   }, [running, busy, problem]);
@@ -141,16 +150,16 @@ export function UpdateDialog({ found }: { found: UpdateFound }) {
         {!running && !busy && !found.ready && <button className="go-btn go-btn-flat" onClick={() => putOff(found.version, true)}>Skip this version</button>}
         <span className="go-spacer" />
         {running ? (
-          <button data-first className="go-btn" onClick={() => void stopDownload(UPDATE)}>Stop</button>
+          <button data-first className="go-btn" onClick={meant(() => void stopDownload(UPDATE))}>Stop</button>
         ) : !busy && (
           <>
             {!found.ready && <button className="go-btn go-btn-flat" onClick={() => putOff(found.version, false)}>Later</button>}
             {found.ready && <button className="go-btn go-btn-flat" onClick={close}>Not yet</button>}
             {found.byItself && !problem && !found.ready && playing && <button className="go-btn" onClick={() => void fetchIt(false)}>After this game</button>}
-            {(!found.byItself || problem) && (
+            {(!found.byItself || problem || (found.ready && platform === "windows")) && (
               <button data-first={!found.byItself || undefined} className={`go-btn ${found.byItself ? "" : "go-btn-suggested"}`} onClick={() => { open(found.file?.url ?? found.page); if (!found.byItself) close(); }}><Icon name="dl" />{!found.file ? "Open the download page" : found.byItself ? "Download by hand" : "Download"}</button>
             )}
-            {found.byItself && <button data-first className="go-btn go-btn-suggested" onClick={() => void (found.ready ? install() : fetchIt(true))}>{found.ready ? "Restart now" : problem ? "Try again" : "Update and restart"}</button>}
+            {found.byItself && <button data-first className="go-btn go-btn-suggested" onClick={meant(() => void (found.ready ? install() : fetchIt(true)))}>{found.ready ? "Restart now" : problem ? "Try again" : "Update and restart"}</button>}
           </>
         )}
       </div>
@@ -159,7 +168,7 @@ export function UpdateDialog({ found }: { found: UpdateFound }) {
 }
 function how({ byItself, ready, file }: UpdateFound, playing: boolean): string {
   const back = playing ? " This game is saved, and you go on where you are." : "";
-  if (ready) return `It is downloaded. Sidestone closes and opens again.${back}`;
+  if (ready) return `It is downloaded. Sidestone closes and opens again.${platform === "windows" ? " Windows may ask for permission first. If it is refused, Sidestone stays closed and you keep this version." : ""}${back}`;
   if (byItself) return `Downloads ${file ? bytesText(file.bytes) : "the new version"} from github.com, then Sidestone closes and opens again.${back}`;
   return file ? `${file.name}, ${bytesText(file.bytes)} from github.com. Your browser downloads it. Install it over the old one.` : "Take the file for your computer and install it over the old one.";
 }

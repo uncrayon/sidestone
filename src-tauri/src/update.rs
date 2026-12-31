@@ -126,11 +126,12 @@ impl Updates {
         let from = format!("{}/download/v{}/", self.releases, latest.version);
         let file = here.and_then(|h| latest.files.get(h)).filter(|f| plain_name(&f.name));
         let signed = here.and_then(|h| latest.platforms.get(h)).is_some_and(|s| here.and_then(|h| updater_file(h, &latest.version)).is_some_and(|name| s.url == from.clone() + &name));
+        let by_itself = signed && self.can_install.load(Ordering::SeqCst);
         Some(Found {
             page: format!("{}/tag/v{}", self.releases, latest.version),
             file: file.map(|f| Package { name: f.name.clone(), url: format!("{from}{}", f.name), bytes: f.bytes }),
-            by_itself: signed && self.can_install.load(Ordering::SeqCst),
-            ready: self.ready.lock().unwrap().as_ref() == Some(&latest.version),
+            by_itself,
+            ready: by_itself && self.ready.lock().unwrap().as_ref() == Some(&latest.version),
             notes: latest.notes.chars().take(MAX_NOTES).collect(),
             version: latest.version.to_string(),
         })
